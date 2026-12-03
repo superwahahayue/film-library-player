@@ -1,0 +1,7 @@
+singleton Theme 1.0 Theme.qml
+Glyph 1.0 Glyph.qml
+MotionButton 1.0 MotionButton.qml
+MotionSlider 1.0 MotionSlider.qml
+Picker 1.0 Picker.qml
+SourceSheet 1.0 SourceSheet.qml
+LinkDialog 1.0 LinkDialog.qml

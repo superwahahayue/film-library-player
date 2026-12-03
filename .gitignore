@@ -1,0 +1,10 @@
+/build/
+/dist/
+__pycache__/
+*.py[cod]
+/.venv/
+/.pytest_cache/
+/.env
+/.env.*
+/settings.json
+/测试报告.md
