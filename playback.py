@@ -11,6 +11,12 @@ import time
 import av
 
 
+def open_media(address, local):
+    protocols = 'file,crypto,data' if local else 'http,https,httpproxy,tcp,tls,crypto'
+    address = str(Path(address).resolve()) if local else address
+    return av.open(address, timeout=(15.0, 8.0), options={'protocol_whitelist': protocols})
+
+
 class WaveFormat(c.Structure):
     _pack_ = 1
     _fields_ = [('tag', w.WORD), ('channels', w.WORD), ('rate', w.DWORD),
@@ -95,10 +101,8 @@ class Playback:
 
     def run(self):
         audio = None
-        protocols = 'file,crypto,data' if self.local else 'http,https,httpproxy,tcp,tls,crypto'
         try:
-            address = str(Path(self.address).resolve()) if self.local else self.address
-            with av.open(address, timeout=(15.0, 8.0), options={'protocol_whitelist': protocols}) as media:
+            with open_media(self.address, self.local) as media:
                 if self.stopped.is_set():
                     return
                 video = next(iter(media.streams.video), None)
@@ -208,6 +212,7 @@ class Playback:
                     last_media = seek
                     last_video = None
                     last_notice = -1.0
+                    self.events.put(('seeked', seek))
 
             if audio and anchor is not None and not audio_started and not paused and now >= clock_starts:
                 audio.resume()
@@ -225,7 +230,7 @@ class Playback:
                     if not paused:
                         clock_starts = now + 0.15
                         anchor = clock_starts - position
-            if now - last_notice >= 0.18:
+            if now - last_notice >= 0.08:
                 self.events.put(('position', min(position, duration) if duration else position))
                 last_notice = now
 
@@ -274,10 +279,12 @@ class Playback:
                     audio.write(bytes(samples.planes[0])[:samples.samples * 4])
 
     def show_frame(self, frame):
-        scale = min(1, 1280 / frame.width, 720 / frame.height)
-        if scale < 1:
-            frame = frame.reformat(width=max(1, round(frame.width * scale)), height=max(1, round(frame.height * scale)))
-        image = frame.to_image()
+        scale = min(1, 1920 / frame.width, 1080 / frame.height)
+        width = max(1, round(frame.width * scale)) if scale < 1 else frame.width
+        height = max(1, round(frame.height * scale)) if scale < 1 else frame.height
+        rgb = frame.reformat(width=width, height=height, format='rgb24')
+        plane = rgb.planes[0]
+        image = (bytes(plane), rgb.width, rgb.height, plane.line_size)
         try:
             self.frames.put_nowait(image)
         except Full:

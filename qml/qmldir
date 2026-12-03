@@ -3,5 +3,8 @@ Glyph 1.0 Glyph.qml
 MotionButton 1.0 MotionButton.qml
 MotionSlider 1.0 MotionSlider.qml
 Picker 1.0 Picker.qml
+SlimScrollBar 1.0 SlimScrollBar.qml
+SpinRing 1.0 SpinRing.qml
 SourceSheet 1.0 SourceSheet.qml
 LinkDialog 1.0 LinkDialog.qml
+SubtitleDialog 1.0 SubtitleDialog.qml

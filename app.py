@@ -23,10 +23,20 @@ from catalog import (
     is_direct_media, normalize_code, probe_source, search, title_key,
 )
 from playback import Playback
+from subtitle_models import SubtitleRuntime, models_ready
+from subtitles import BLOCK_SECONDS, SubtitleSession
 
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FilmLibrary' / 'settings.json'
+
+
+def subtitle_model_path(settings_path):
+    if path := os.environ.get('FILMLIBRARY_MODELS_DIR'):
+        return Path(path)
+    location = Path(sys.executable).parent if getattr(sys, 'frozen', False) else HERE
+    portable = location / 'subtitle-models'
+    return portable if models_ready(portable) else settings_path.parent / 'subtitle-models'
 
 
 def load_data(path):
@@ -98,7 +108,11 @@ class FrameProvider(QQuickImageProvider):
         self.image = QImage()
 
     def update(self, frame):
-        self.image = QImage(frame.tobytes(), frame.width, frame.height, frame.width * 3, QImage.Format.Format_RGB888).copy()
+        if isinstance(frame, tuple):
+            data, width, height, stride = frame
+        else:
+            data, width, height, stride = frame.tobytes(), frame.width, frame.height, frame.width * 3
+        self.image = QImage(data, width, height, stride, QImage.Format.Format_RGB888).copy()
 
     def clear(self):
         self.image = QImage()
@@ -144,6 +158,7 @@ class Library(QObject):
     positionChanged = Signal()
     volumeChanged = Signal()
     frameChanged = Signal()
+    subtitlesChanged = Signal()
     notice = Signal(str)
 
     def __init__(self, frame_provider, settings_path=DATA):
@@ -186,10 +201,24 @@ class Library(QObject):
         self.last_saved = 0.0
         self.state = 'idle'
         self.playback_message = ''
+        settings = self.store.get('subtitles')
+        settings = settings if isinstance(settings, dict) else {}
+        self.subtitle_mode = settings.get('mode') if settings.get('mode') in ('auto', 'cpu', 'cuda') else 'auto'
+        self.subtitle_language = settings.get('language') if settings.get('language') in ('', 'ja', 'en', 'ko', 'zh') else ''
+        self.subtitle_runtime = SubtitleRuntime(subtitle_model_path(settings_path))
+        self.subtitle_models_ready = models_ready(self.subtitle_runtime.root)
+        self.subtitle_cache = settings_path.parent / 'subtitle-cache'
+        self.subtitle_enabled = False
+        self.subtitle_session = self.subtitle_hold = None
+        self.subtitle_blocks = {}
+        self.subtitle_text = self.subtitle_status = self.subtitle_device = ''
+        self.subtitle_error = False
+        self.subtitle_busy = False
+        self.subtitle_covered = False
         self.window = None
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self.timer.setInterval(26)
+        self.timer.setInterval(16)
         self.timer.timeout.connect(self.poll)
         self.timer.start()
 
@@ -234,6 +263,13 @@ class Library(QObject):
     def media(self):
         return {'title': self.playing['title'] if self.playing else '', 'state': self.state,
                 'duration': self.duration, 'message': self.playback_message, 'recovering': self.recovery is not None}
+
+    @Property('QVariantMap', notify=subtitlesChanged)
+    def subtitles(self):
+        return {'active': self.subtitle_enabled, 'busy': self.subtitle_busy, 'covered': self.subtitle_covered,
+                'text': self.subtitle_text, 'status': self.subtitle_status, 'device': self.subtitle_device,
+                'error': self.subtitle_error, 'mode': self.subtitle_mode, 'language': self.subtitle_language,
+                'modelsReady': self.subtitle_models_ready}
 
     @Property(float, notify=positionChanged)
     def position(self):
@@ -467,6 +503,7 @@ class Library(QObject):
 
     def start_playback(self, address, title, local=False, identity=None, key=None, restart=False,
                        route=None, recovery=None):
+        self.reset_subtitles()
         if self.player:
             self.remember()
             self.player.stop()
@@ -493,10 +530,13 @@ class Library(QObject):
         if self.state == 'ended':
             self.start_playback(**self.playing, restart=True, route=self.route)
         elif self.player and self.state in ('playing', 'paused'):
-            paused = self.state == 'playing'
-            self.state = 'paused' if paused else 'playing'
-            self.player.commands.put(('pause', paused))
-            self.mediaChanged.emit()
+            self.subtitle_hold = None
+            self.set_paused(self.state == 'playing')
+
+    def set_paused(self, paused):
+        self.state = 'paused' if paused else 'playing'
+        self.player.commands.put(('pause', paused))
+        self.mediaChanged.emit()
 
     @Slot()
     def retry(self):
@@ -505,6 +545,8 @@ class Library(QObject):
 
     @Slot()
     def stopPlayback(self):
+        self.subtitle_enabled = False
+        self.reset_subtitles()
         if self.player:
             self.remember()
             self.player.stop()
@@ -526,7 +568,98 @@ class Library(QObject):
     @Slot(float)
     def seek(self, position):
         if self.player and self.duration and self.state in ('playing', 'paused'):
-            self.player.commands.put(('seek', position))
+            target = max(0, min(self.duration - .05, position))
+            self.player.commands.put(('seek', target))
+
+    @Slot(str, str)
+    def enableSubtitles(self, mode, language):
+        if not self.playing or self.state not in ('playing', 'paused'):
+            return
+        if mode not in ('auto', 'cpu', 'cuda') or language not in ('', 'ja', 'en', 'ko', 'zh'):
+            return
+        self.subtitle_mode, self.subtitle_language = mode, language
+        self.subtitle_enabled = True
+        self.save()
+        self.start_subtitles(self._position, wait_for_first=True)
+
+    @Slot()
+    def disableSubtitles(self):
+        self.subtitle_enabled = False
+        self.resume_after_subtitles()
+        self.reset_subtitles()
+
+    def reset_subtitles(self):
+        if self.subtitle_session:
+            self.subtitle_session.stopped.set()
+        self.subtitle_session = self.subtitle_hold = None
+        self.subtitle_blocks.clear()
+        self.subtitle_text = self.subtitle_status = self.subtitle_device = ''
+        self.subtitle_busy = self.subtitle_error = self.subtitle_covered = False
+        self.subtitlesChanged.emit()
+
+    def start_subtitles(self, position, wait_for_first=False):
+        hold = self.subtitle_hold is self.player
+        blocks = self.subtitle_blocks.copy() if not wait_for_first else {}
+        self.reset_subtitles()
+        self.subtitle_blocks.update(blocks)
+        index = int(position // BLOCK_SECONDS)
+        if wait_for_first and self.state == 'playing' and index not in blocks:
+            self.set_paused(True)
+            hold = True
+        if hold:
+            self.subtitle_hold = self.player
+        self.subtitle_busy = True
+        self.subtitle_status = '正在准备字幕…'
+        media = self.playing
+        session = SubtitleSession(self.subtitle_runtime, self.subtitle_cache, media['address'], media['local'],
+                                  media['key'], position, self.subtitle_mode, self.subtitle_language,
+                                  lambda *event: self.mailbox.put(('subtitle', event)))
+        self.subtitle_session = session
+        self.update_caption(position)
+        self.subtitlesChanged.emit()
+        session.thread.start()
+
+    def resume_after_subtitles(self):
+        if self.player and self.subtitle_hold is self.player and self.state == 'paused':
+            self.set_paused(False)
+        self.subtitle_hold = None
+
+    def update_caption(self, position):
+        block = self.subtitle_blocks.get(int(position // BLOCK_SECONDS))
+        covered = block is not None and position <= block.end
+        text = next((text for start, end, text in reversed(block.cues) if start <= position < end), '') if covered else ''
+        if text != self.subtitle_text or covered != self.subtitle_covered:
+            self.subtitle_text, self.subtitle_covered = text, covered
+            self.subtitlesChanged.emit()
+
+    def accept_subtitles(self, session, event, value):
+        if session is not self.subtitle_session:
+            return
+        if event == 'status':
+            self.subtitle_busy = True
+            self.subtitle_status = value
+        elif event == 'block':
+            index, block, device = value
+            self.subtitle_blocks[index] = block
+            self.subtitle_busy = False
+            self.subtitle_device = device or self.subtitle_device
+            if not self.subtitle_models_ready and device in ('CPU', 'CUDA'):
+                self.subtitle_models_ready = True
+            self.subtitle_status = '中文字幕已就绪'
+            self.update_caption(self._position)
+            self.resume_after_subtitles()
+        elif event == 'error':
+            self.subtitle_busy = False
+            self.subtitle_error = True
+            self.subtitle_status = value
+            self.subtitle_models_ready = models_ready(self.subtitle_runtime.root)
+            self.resume_after_subtitles()
+            self.notice.emit(value)
+        elif event == 'end':
+            self.subtitle_busy = False
+            self.subtitle_status = '字幕已处理到音轨末尾' if self.subtitle_blocks else '这段音轨没有可生成的字幕'
+            self.resume_after_subtitles()
+        self.subtitlesChanged.emit()
 
     @Slot(int)
     def setVolume(self, volume):
@@ -563,6 +696,7 @@ class Library(QObject):
             return False
         self.remember()
         self.player.stop()
+        self.reset_subtitles()
         self.player = None
         recovery = Recovery(route.film_key, key, self.route_selection, self._position, len(sources), {route.episode[1]})
         self.recovery = recovery
@@ -653,24 +787,42 @@ class Library(QObject):
     def playback_event(self, kind, value):
         if kind == 'position':
             self._position = value
+            if self.subtitle_session:
+                self.subtitle_session.position = value
+                self.update_caption(value)
             self.positionChanged.emit()
             if abs(value - self.last_saved) >= 10:
                 self.remember()
             return
+        if kind == 'seeked':
+            if self.subtitle_enabled:
+                index = int(value // BLOCK_SECONDS)
+                session = self.subtitle_session
+                if session and not self.subtitle_error and (session.covers(index) or index == int(self._position // BLOCK_SECONDS)):
+                    session.position = value
+                    self.update_caption(value)
+                else:
+                    self.start_subtitles(value)
+            return
         if kind == 'ready':
             self.duration = value
             self.state = 'playing'
+            if self.subtitle_enabled and not self.recovery:
+                start = self.player.start_at if 0 < self.player.start_at < self.duration - 1 else 0
+                self.start_subtitles(start, wait_for_first=True)
         elif kind == 'warning':
             self.playback_message = value
         elif kind == 'error':
             if self.recovery:
                 self.player.stop()
+                self.reset_subtitles()
                 self.player = None
                 self.recovery.trying = False
                 self.try_alternative()
                 return
             if self.player.address_expired and self.refresh_expired_route():
                 return
+            self.reset_subtitles()
             self.state, self.playback_message = 'error', value
         elif kind == 'ended':
             self.state, self._position = 'ended', value
@@ -699,6 +851,8 @@ class Library(QObject):
                     self.importSources(manifest)
             elif kind == 'alternatives':
                 self.accept_alternatives(*value)
+            elif kind == 'subtitle':
+                self.accept_subtitles(*value)
         player = self.player
         if player:
             while True:
@@ -719,6 +873,8 @@ class Library(QObject):
             self.frameChanged.emit()
             if self.recovery:
                 self.finish_recovery()
+                if self.subtitle_enabled and not self.subtitle_session:
+                    self.start_subtitles(self._position, wait_for_first=True)
 
     def remember(self):
         if not self.playing:
@@ -736,7 +892,8 @@ class Library(QObject):
 
     def save(self):
         self.store.update(sources=[asdict(source) for source in self._sources], disabled=sorted(self.disabled),
-                          volume=self._volume, history=dict(list(self.history.items())[-300:]))
+                          volume=self._volume, history=dict(list(self.history.items())[-300:]),
+                          subtitles={'mode': self.subtitle_mode, 'language': self.subtitle_language})
         temporary = None
         try:
             self.settings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -752,10 +909,39 @@ class Library(QObject):
 
     def shutdown(self):
         self.stop_search.set()
+        self.reset_subtitles()
         if self.player:
             self.remember()
             self.player.stop()
         self.save()
+
+
+def apply_window_frame(window):
+    if sys.platform != 'win32':
+        return
+    import ctypes
+    from PySide6.QtGui import QWindow
+
+    try:
+        dwmapi = ctypes.windll.dwmapi
+    except OSError:
+        return
+
+    def update_corners(*_args):
+        try:
+            hwnd = int(window.winId())
+            if not hwnd:
+                return
+            windowed = window.visibility() == QWindow.Visibility.Windowed
+            preference = ctypes.c_int(2 if windowed else 1)  # DWMWCP_ROUND / DWMWCP_DONOTROUND
+            dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(preference), ctypes.sizeof(preference))
+            border = ctypes.c_int(0x00221c19 if windowed else 0xFFFFFFFE)  # Subtle dark border / DWMWA_COLOR_NONE
+            dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border), ctypes.sizeof(border))
+        except Exception:
+            pass
+
+    window.visibilityChanged.connect(update_corners)
+    QTimer.singleShot(0, update_corners)
 
 
 def create_engine(application, settings_path=DATA):
@@ -769,6 +955,7 @@ def create_engine(application, settings_path=DATA):
     if not engine.rootObjects():
         raise RuntimeError('Qt Quick interface failed to load')
     library.window = engine.rootObjects()[0]
+    apply_window_frame(library.window)
     application.aboutToQuit.connect(library.shutdown)
     return engine, library
 

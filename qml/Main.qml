@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
+import QtQuick.Effects
 import QtQuick.Layouts
 
 ApplicationWindow {
@@ -76,7 +77,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: openAnimation.start()
-    NumberAnimation { id: openAnimation; target: window; property: "opening"; from: 0; to: 1; duration: 390; easing.type: Easing.OutCubic }
+    NumberAnimation { id: openAnimation; target: window; property: "opening"; from: 0; to: 1; duration: 360; easing.type: Easing.OutCubic }
     Timer {
         id: hudTimer
         interval: 2200
@@ -92,14 +93,14 @@ ApplicationWindow {
         function onMediaChanged() { window.wakeHud() }
     }
 
-    Shortcut { sequence: "Ctrl+K"; enabled: !window.theater && !sourceSheet.opened && !linkDialog.opened; onActivated: searchField.forceActiveFocus() }
+    Shortcut { sequence: "Ctrl+K"; enabled: !window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened; onActivated: searchField.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+O"; onActivated: fileDialog.open() }
     Shortcut { sequence: "Ctrl+L"; onActivated: linkDialog.open() }
     Shortcut { sequence: "F11"; onActivated: window.toggleTheater() }
-    Shortcut { sequence: "Esc"; enabled: window.theater && !sourceSheet.opened && !linkDialog.opened; onActivated: window.toggleTheater() }
+    Shortcut { sequence: "Esc"; enabled: window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened; onActivated: window.toggleTheater() }
     Shortcut {
         sequence: "Space"
-        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
                  && ["playing", "paused", "ended"].includes(library.media.state)
         onActivated: library.togglePause()
     }
@@ -112,11 +113,12 @@ ApplicationWindow {
         onAccepted: library.openFile(selectedFile)
     }
     Overlay.modal: Rectangle {
-        color: "#ad08090d"
+        color: "#b307080c"
         Behavior on opacity { NumberAnimation { duration: Theme.reveal } }
     }
     SourceSheet { id: sourceSheet; parent: Overlay.overlay }
     LinkDialog { id: linkDialog; parent: Overlay.overlay }
+    SubtitleDialog { id: subtitleDialog; parent: Overlay.overlay }
 
     ColumnLayout {
         anchors.fill: parent
@@ -126,10 +128,9 @@ ApplicationWindow {
             id: topBar
             visible: !window.theater
             Layout.fillWidth: true
-            Layout.preferredHeight: 58
-            color: Theme.rail
+            Layout.preferredHeight: 52
+            color: Theme.canvas
             opacity: window.opening
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
             MouseArea {
                 property point pressedAt
                 property bool moving: false
@@ -147,31 +148,45 @@ ApplicationWindow {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 20
-                anchors.rightMargin: 14
-                spacing: 11
+                anchors.rightMargin: 0
+                spacing: 8
                 Rectangle {
-                    Layout.preferredWidth: 32; Layout.preferredHeight: 32; radius: 11
+                    Layout.preferredWidth: 30; Layout.preferredHeight: 30; radius: 15
                     color: Theme.accent
-                    Glyph { anchors.centerIn: parent; width: 20; height: 20; name: "play"; ink: Theme.accentInk }
+                    Glyph { anchors.centerIn: parent; width: 16; height: 16; name: "play"; ink: Theme.accentInk }
                 }
                 Text {
-                    text: "片库播放器"; color: Theme.text; font.family: Theme.family; font.pixelSize: 17; font.weight: Font.DemiBold
+                    text: "片库播放器"
+                    color: Theme.text
+                    font.family: Theme.family
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
                 }
                 Item { Layout.fillWidth: true }
-                MotionButton { objectName: "manageSources"; text: "片源管理"; iconName: "layers"; appearance: "quiet"; onClicked: sourceSheet.open() }
-                MotionButton { text: "打开文件"; iconName: "folder"; hint: "Ctrl+O"; appearance: "quiet"; onClicked: fileDialog.open() }
-                MotionButton { text: "播放链接"; iconName: "link"; hint: "Ctrl+L"; appearance: "quiet"; onClicked: linkDialog.open() }
-                Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 22; color: Theme.line }
+                MotionButton { objectName: "manageSources"; touch: 34; text: "片源管理"; iconName: "layers"; appearance: "quiet"; onClicked: sourceSheet.open() }
+                MotionButton { touch: 34; text: "打开文件"; iconName: "folder"; hint: "Ctrl+O"; appearance: "quiet"; onClicked: fileDialog.open() }
+                MotionButton { touch: 34; text: "播放链接"; iconName: "link"; hint: "Ctrl+L"; appearance: "quiet"; onClicked: linkDialog.open() }
+                Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 16; Layout.leftMargin: 4; Layout.rightMargin: 4; color: Theme.line }
                 RowLayout {
                     spacing: 0
-                    MotionButton { touch: 34; appearance: "quiet"; iconName: "minimize"; hint: "最小化"; onClicked: window.showMinimized() }
+                    Layout.fillHeight: true
                     MotionButton {
-                        touch: 34; appearance: "quiet"
+                        Layout.preferredWidth: 46; Layout.fillHeight: true
+                        touch: 52; cornerRadius: 0; appearance: "quiet"; iconName: "minimize"; hint: "最小化"
+                        onClicked: window.showMinimized()
+                    }
+                    MotionButton {
+                        Layout.preferredWidth: 46; Layout.fillHeight: true
+                        touch: 52; cornerRadius: 0; appearance: "quiet"
                         iconName: window.visibility === Window.Maximized ? "restore" : "maximize"
                         hint: window.visibility === Window.Maximized ? "还原" : "最大化"
                         onClicked: window.toggleMaximized()
                     }
-                    MotionButton { touch: 34; appearance: "close"; iconName: "close"; hint: "关闭播放器"; onClicked: window.close() }
+                    MotionButton {
+                        Layout.preferredWidth: 46; Layout.fillHeight: true
+                        touch: 52; cornerRadius: 0; appearance: "close"; iconName: "close"; hint: "关闭播放器"
+                        onClicked: window.close()
+                    }
                 }
             }
         }
@@ -180,46 +195,49 @@ ApplicationWindow {
             id: workspace
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.margins: window.theater ? 0 : 18
-            spacing: window.theater ? 0 : 16
+            Layout.leftMargin: window.theater ? 0 : 12
+            Layout.rightMargin: window.theater ? 0 : 16
+            Layout.topMargin: window.theater ? 0 : 2
+            Layout.bottomMargin: window.theater ? 0 : 16
+            spacing: window.theater ? 0 : 12
             opacity: window.opening
-            transform: Translate { y: 12 * (1 - window.opening) }
+            transform: Translate { y: 10 * (1 - window.opening) }
 
-            Rectangle {
+            Item {
                 id: sidebar
                 visible: !window.theater
                 Layout.fillHeight: true
-                Layout.preferredWidth: window.width < 1050 ? 270 : 315
-                radius: 18
-                color: Theme.rail
-                border.color: Theme.line
+                Layout.preferredWidth: window.width < 1050 ? 276 : 312
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 13
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 6
+                    anchors.topMargin: 8
+                    anchors.bottomMargin: 4
+                    spacing: 12
                     RowLayout {
                         Layout.fillWidth: true
-                        Text { text: "搜索片库"; color: Theme.text; font.family: Theme.family; font.pixelSize: 22; font.weight: Font.DemiBold }
+                        Text { text: "搜索片库"; color: Theme.text; font.family: Theme.family; font.pixelSize: 19; font.weight: Font.DemiBold }
                         Item { Layout.fillWidth: true }
                         Picker {
                             id: searchMode
                             objectName: "searchMode"
                             Accessible.name: "搜索方式"
-                            Layout.preferredWidth: 78
-                            Layout.preferredHeight: 32
+                            Layout.preferredWidth: 76
+                            Layout.preferredHeight: 30
                             model: ["自动", "片名", "番号"]
                             currentIndex: 0
                         }
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 7
+                        spacing: 8
                         TextField {
                             id: searchField
                             objectName: "searchField"
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 43
+                            Layout.preferredHeight: 40
                             Layout.minimumWidth: 120
                             font.family: Theme.family
                             font.pixelSize: 13
@@ -229,36 +247,49 @@ ApplicationWindow {
                             placeholderText: ["片名或番号", "输入片名", "例如 ABC-123"][searchMode.currentIndex]
                             placeholderTextColor: Theme.subdued
                             selectByMouse: true
-                            leftPadding: 35
-                            rightPadding: 7
+                            leftPadding: 38
+                            rightPadding: searchField.text.length > 0 ? 32 : 14
                             onAccepted: window.submitSearch()
                             background: Rectangle {
-                                radius: 11; color: Theme.canvas
-                                border.color: searchField.activeFocus ? Theme.accent : Theme.line
+                                radius: height / 2; color: Theme.panel
+                                border.width: searchField.activeFocus ? 1 : 0
+                                border.color: Theme.lineAccent
                                 Behavior on border.color { ColorAnimation { duration: Theme.quick } }
-                                Glyph { anchors.left: parent.left; anchors.leftMargin: 10; anchors.verticalCenter: parent.verticalCenter; name: "search"; ink: searchField.activeFocus ? Theme.accent : Theme.muted }
+                                Glyph {
+                                    anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                                    width: 15; height: 15; name: "search"
+                                    ink: searchField.activeFocus ? Theme.accent : Theme.subdued
+                                }
+                            }
+                            MotionButton {
+                                visible: searchField.text.length > 0
+                                anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
+                                touch: 26; appearance: "quiet"; iconName: "close"; hint: "清空输入"
+                                onClicked: { searchField.clear(); searchField.forceActiveFocus() }
                             }
                         }
-                        MotionButton { objectName: "searchButton"; touch: 43; text: "搜索"; appearance: "primary"; onClicked: window.submitSearch() }
+                        MotionButton { objectName: "searchButton"; touch: 40; text: "搜索"; appearance: "primary"; onClicked: window.submitSearch() }
                     }
 
                     RowLayout {
                         Layout.fillWidth: true
+                        Layout.leftMargin: 4
                         Text {
                             Layout.fillWidth: true
                             text: library.searchState.busy
                                   ? "正在查询 " + library.searchState.done + " / " + library.searchState.total
                                   : library.searchState.searched
-                                    ? searchResults.count + " 部结果" + (library.searchState.errors ? "  ·  " + library.searchState.errors + " 个源查询失败" : "")
+                                    ? searchResults.count + " 部结果" + (library.searchState.errors ? "  ·  " + library.searchState.errors + " 个源失败" : "")
                                     : "已启用 " + library.enabledCount + " 个片源"
-                            color: Theme.muted; font.family: Theme.family; font.pixelSize: 12; elide: Text.ElideRight
+                            color: Theme.subdued; font.family: Theme.family; font.pixelSize: 12; elide: Text.ElideRight
                         }
-                        BusyIndicator { Layout.preferredHeight: 21; Layout.preferredWidth: 21; running: library.searchState.busy; visible: running }
+                        SpinRing { Layout.preferredHeight: 16; Layout.preferredWidth: 16; running: library.searchState.busy }
                     }
                     Rectangle {
                         Layout.fillWidth: true; Layout.preferredHeight: 2; radius: 1
                         color: Theme.line
-                        opacity: library.searchState.busy ? 1 : .45
+                        opacity: library.searchState.busy ? 1 : 0
+                        visible: library.searchState.busy
                         Behavior on opacity { NumberAnimation { duration: Theme.quick } }
                         Rectangle {
                             width: parent.width * (library.searchState.busy && library.searchState.total ? library.searchState.done / library.searchState.total : 0)
@@ -275,7 +306,7 @@ ApplicationWindow {
                             objectName: "searchResults"
                             anchors.fill: parent
                             model: library.results
-                            spacing: 6
+                            spacing: 5
                             clip: true
                             keyNavigationEnabled: true
                             Keys.onReturnPressed: if (currentItem) library.selectFilm(currentItem.filmKey)
@@ -284,7 +315,7 @@ ApplicationWindow {
                                 NumberAnimation { property: "scale"; from: .97; to: 1; duration: Theme.reveal; easing.type: Easing.OutCubic }
                             }
                             displaced: Transition { NumberAnimation { properties: "y"; duration: 145; easing.type: Easing.OutCubic } }
-                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            ScrollBar.vertical: SlimScrollBar {}
                             delegate: ItemDelegate {
                                 id: resultRow
                                 required property string filmKey
@@ -294,25 +325,26 @@ ApplicationWindow {
                                 required property string filmCode
                                 required property int providerCount
                                 readonly property bool selected: library.selection.key === filmKey
-                                width: ListView.view.width - 5
-                                implicitHeight: 60
+                                width: ListView.view.width - 8
+                                implicitHeight: 58
                                 padding: 9
                                 hoverEnabled: true
                                 Accessible.name: filmTitle + "，" + providerCount + " 个片源"
                                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 background: Rectangle {
-                                    radius: 12
-                                    color: resultRow.selected ? Theme.selected : resultRow.hovered ? Theme.elevated : "transparent"
-                                    border.color: resultRow.selected ? "#644b37" : resultRow.visualFocus ? Theme.accent : "transparent"
+                                    radius: Theme.radiusMd
+                                    color: resultRow.selected ? Theme.selected : resultRow.hovered ? Theme.panel : "transparent"
+                                    border.width: resultRow.visualFocus ? 1 : 0
+                                    border.color: Theme.accent
                                     Behavior on color { ColorAnimation { duration: Theme.quick } }
                                 }
                                 onClicked: library.selectFilm(filmKey)
                                 contentItem: RowLayout {
-                                    spacing: 9
+                                    spacing: 10
                                     Rectangle {
-                                        Layout.preferredWidth: 33; Layout.preferredHeight: 37; radius: 8
-                                        color: resultRow.selected ? "#57402e" : Theme.elevated
-                                        Glyph { anchors.centerIn: parent; name: "film"; ink: resultRow.selected ? Theme.accent : Theme.muted }
+                                        Layout.preferredWidth: 34; Layout.preferredHeight: 34; radius: 17
+                                        color: resultRow.selected ? Theme.accentSoft : Theme.elevated
+                                        Glyph { anchors.centerIn: parent; width: 16; height: 16; name: "film"; ink: resultRow.selected ? Theme.accent : Theme.muted }
                                     }
                                     ColumnLayout {
                                         spacing: 3; Layout.fillWidth: true
@@ -326,36 +358,50 @@ ApplicationWindow {
                                             color: Theme.subdued; font.family: Theme.family; font.pixelSize: 11; elide: Text.ElideRight
                                         }
                                     }
-                                    Glyph { name: "arrow"; width: 16; height: 16; ink: resultRow.selected ? Theme.accent : Theme.subdued }
+                                    Glyph { name: "arrow"; width: 15; height: 15; ink: resultRow.selected ? Theme.accent : Theme.subdued }
                                 }
                             }
                         }
 
                         ColumnLayout {
-                            anchors.top: parent.top
-                            anchors.topMargin: 25
                             anchors.left: parent.left
                             anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: -24
                             spacing: 10
                             opacity: searchResults.count === 0 ? 1 : 0
                             visible: opacity > 0
                             Behavior on opacity { NumberAnimation { duration: Theme.reveal } }
                             Rectangle {
-                                Layout.preferredWidth: 42; Layout.preferredHeight: 42; radius: 13; color: Theme.elevated
-                                Glyph { anchors.centerIn: parent; name: library.searchState.busy ? "layers" : "film"; ink: Theme.accent }
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 56; Layout.preferredHeight: 56; radius: 28
+                                color: Theme.accentSoft
+                                Glyph { anchors.centerIn: parent; width: 22; height: 22; name: library.searchState.busy ? "layers" : "film"; ink: Theme.accent }
                             }
                             Text {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
                                 text: library.searchState.busy ? "正在找片" : library.searchState.searched ? "未找到匹配影片" : "按片名或番号查找"
                                 color: Theme.text; font.family: Theme.family; font.pixelSize: 15; font.weight: Font.DemiBold
                             }
                             Text {
                                 Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
                                 text: library.searchState.busy ? "各片源返回的结果会陆续出现。"
                                       : library.searchState.code ? "当前片源未返回 " + library.searchState.code + " 的匹配结果。"
                                       : library.searchState.searched ? "试试简短片名或常用译名。"
-                                      : library.enabledCount ? "例如 ABC-123，也可以输入 ABC123。"
-                                      : "导入或启用片源后即可搜索。"
-                                color: Theme.muted; font.family: Theme.family; font.pixelSize: 12; wrapMode: Text.Wrap
+                                      : library.enabledCount ? "例如 ABC-123，也可以输入 ABC123。\n按 Ctrl+K 可快速聚焦搜索框。"
+                                      : "导入或启用片源后即可跨源检索。"
+                                color: Theme.subdued; font.family: Theme.family; font.pixelSize: 12; lineHeight: 1.45; wrapMode: Text.Wrap
+                            }
+                            MotionButton {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 4
+                                visible: !library.searchState.busy && !library.enabledCount
+                                touch: 34
+                                text: "管理片源"
+                                iconName: "layers"
+                                onClicked: sourceSheet.open()
                             }
                         }
                     }
@@ -367,49 +413,139 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 spacing: window.theater ? 0 : 12
 
-                Rectangle {
+                Item {
                     id: stage
                     objectName: "playerStage"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    color: Theme.dark
-                    radius: window.theater ? 0 : 19
-                    clip: true
-                    border.color: window.theater ? Theme.dark : Theme.line
                     readonly property bool playbackVisible: library.frameUrl.length > 0
                     readonly property bool working: library.media.state === "loading" || (!playbackVisible && library.media.state === "playing")
                     readonly property bool hasContent: library.media.state !== "idle" || library.selection.key.length > 0
 
-                    Image {
-                        anchors.fill: parent
-                        fillMode: Image.PreserveAspectCrop
-                        source: library.coverUrl
-                        opacity: stage.playbackVisible ? 0 : 1
-                        visible: opacity > 0
-                        Behavior on opacity { NumberAnimation { duration: 295; easing.type: Easing.OutCubic } }
-                    }
                     Rectangle {
                         anchors.fill: parent
-                        opacity: stage.playbackVisible ? 0 : 1
-                        visible: opacity > 0
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "#e80d0e13" }
-                            GradientStop { position: .51; color: "#5d0d0e13" }
-                            GradientStop { position: 1.0; color: "#140d0e13" }
-                        }
-                        Behavior on opacity { NumberAnimation { duration: 295 } }
+                        color: Theme.dark
+                        radius: window.theater ? 0 : Theme.radiusLg
                     }
-                    Image {
-                        objectName: "videoFrame"
+
+                    Item {
+                        id: stageMedia
                         anchors.fill: parent
-                        source: library.frameUrl
-                        cache: false
-                        retainWhileLoading: true
-                        fillMode: Image.PreserveAspectFit
-                        opacity: stage.playbackVisible ? 1 : 0
-                        visible: opacity > 0
-                        Behavior on opacity { NumberAnimation { duration: 250 } }
+                        layer.enabled: !window.theater
+                        layer.smooth: true
+                        layer.effect: MultiEffect {
+                            maskEnabled: true
+                            maskSource: stageMask
+                        }
+
+                        Image {
+                            anchors.fill: parent
+                            fillMode: Image.PreserveAspectCrop
+                            source: library.coverUrl
+                            opacity: stage.playbackVisible ? 0 : 1
+                            visible: opacity > 0
+                            Behavior on opacity { NumberAnimation { duration: 295; easing.type: Easing.OutCubic } }
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            opacity: stage.playbackVisible ? 0 : 1
+                            visible: opacity > 0
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0; color: "#e60b0d12" }
+                                GradientStop { position: .48; color: "#680b0d12" }
+                                GradientStop { position: 1.0; color: "#140b0d12" }
+                            }
+                            Behavior on opacity { NumberAnimation { duration: 295 } }
+                        }
+                        Image {
+                            objectName: "videoFrame"
+                            anchors.fill: parent
+                            source: library.frameUrl
+                            cache: false
+                            retainWhileLoading: true
+                            fillMode: Image.PreserveAspectFit
+                            opacity: stage.playbackVisible ? 1 : 0
+                            visible: opacity > 0
+                            Behavior on opacity { NumberAnimation { duration: 250 } }
+                        }
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 150
+                            opacity: controls.opacity
+                            visible: opacity > 0
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#00080a0e" }
+                                GradientStop { position: 1.0; color: "#c4080a0e" }
+                            }
+                        }
+                    }
+
+                    Item {
+                        id: stageMask
+                        anchors.fill: parent
+                        layer.enabled: true
+                        visible: false
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Theme.radiusLg
+                            color: "#ffffff"
+                            antialiasing: true
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "captionBand"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 18 + controls.opacity * (controls.height + (window.theater ? 20 : 12))
+                        width: Math.min(parent.width - 36, 760, caption.implicitWidth + 32)
+                        height: caption.height + 14
+                        radius: Theme.radiusSm
+                        color: "#bf090b0f"
+                        border.color: "#12ffffff"
+                        visible: stage.playbackVisible && caption.text.length > 0
+                        Text {
+                            id: caption
+                            objectName: "captionText"
+                            width: parent.width - 32
+                            anchors.centerIn: parent
+                            text: library.subtitles.text
+                            textFormat: Text.PlainText
+                            color: Theme.text
+                            style: Text.Outline
+                            styleColor: "#78000000"
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            font.family: Theme.family
+                            font.pixelSize: window.theater ? 27 : 20
+                            font.weight: Font.Medium
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.top: parent.top; anchors.left: parent.left; anchors.margins: window.theater ? 18 : 14
+                        width: Math.min(parent.width - 150, statusPillRow.implicitWidth + 24)
+                        height: 32; radius: 16
+                        visible: library.subtitles.active && library.subtitles.busy && !library.subtitles.covered
+                        color: Theme.glass; border.color: Theme.line
+                        RowLayout {
+                            id: statusPillRow
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 12
+                            spacing: 8
+                            SpinRing { Layout.preferredWidth: 14; Layout.preferredHeight: 14; stroke: 2.0; running: parent.visible }
+                            Text {
+                                id: captionStatus
+                                Layout.fillWidth: true
+                                text: library.subtitles.status
+                                color: Theme.text; font.family: Theme.family; font.pixelSize: 12; elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                            }
+                        }
                     }
 
                     TapHandler { onDoubleTapped: window.toggleTheater() }
@@ -419,9 +555,9 @@ ApplicationWindow {
 
                     ColumnLayout {
                         id: hero
-                        x: Math.max(27, stage.width * .065)
-                        y: Math.max(19, (stage.height - height) * .48)
-                        width: Math.max(210, Math.min(430, stage.width * .69))
+                        x: Math.max(30, stage.width * .068)
+                        y: Math.max(20, (stage.height - height) * .48)
+                        width: Math.max(220, Math.min(440, stage.width * .68))
                         spacing: 12
                         opacity: library.media.state === "idle" ? 1 : 0
                         visible: opacity > 0
@@ -432,19 +568,27 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: "播放影片"
                             color: Theme.text; font.family: Theme.family
-                            font.pixelSize: stage.width < 670 ? 35 : 43; font.weight: Font.DemiBold
+                            font.pixelSize: stage.width < 670 ? 32 : 38; font.weight: Font.DemiBold
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: "搜索在线片源，或打开本地视频。"
-                            color: "#dbdce3"; font.family: Theme.family; font.pixelSize: 14; wrapMode: Text.Wrap
+                            text: "在左侧搜索在线片源，或直接打开本地视频与网络播放链接。"
+                            color: "#cfd3de"; font.family: Theme.family; font.pixelSize: 14; lineHeight: 1.45; wrapMode: Text.Wrap
                         }
-                        MotionButton {
+                        RowLayout {
                             Layout.topMargin: 8
-                            text: "本地视频"
-                            iconName: "folder"
-                            appearance: "primary"
-                            onClicked: fileDialog.open()
+                            spacing: 10
+                            MotionButton {
+                                text: "打开本地视频"
+                                iconName: "folder"
+                                appearance: "primary"
+                                onClicked: fileDialog.open()
+                            }
+                            MotionButton {
+                                text: "播放链接"
+                                iconName: "link"
+                                onClicked: linkDialog.open()
+                            }
                         }
                     }
 
@@ -455,11 +599,11 @@ ApplicationWindow {
                         visible: opacity > 0
                         opacity: stage.working || library.media.state === "error" ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Theme.reveal } }
-                        BusyIndicator { Layout.alignment: Qt.AlignHCenter; running: stage.working; visible: running }
+                        SpinRing { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 32; Layout.preferredHeight: 32; stroke: 2.4; running: stage.working }
                         Text {
                             Layout.fillWidth: true
                             text: stage.working ? (library.media.recovering ? "正在恢复播放" : "正在打开视频…") : "暂时无法播放"
-                            horizontalAlignment: Text.AlignHCenter; color: Theme.text; font.family: Theme.family; font.pixelSize: 21; font.weight: Font.DemiBold
+                            horizontalAlignment: Text.AlignHCenter; color: Theme.text; font.family: Theme.family; font.pixelSize: 20; font.weight: Font.DemiBold
                         }
                         Text {
                             Layout.fillWidth: true
@@ -468,6 +612,7 @@ ApplicationWindow {
                         }
                         RowLayout {
                             Layout.alignment: Qt.AlignHCenter
+                            spacing: 8
                             visible: library.media.state === "error"
                             MotionButton { text: "重试"; iconName: "replay"; appearance: "primary"; onClicked: library.retry() }
                             MotionButton { text: "返回"; onClicked: library.stopPlayback() }
@@ -486,10 +631,10 @@ ApplicationWindow {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
-                        anchors.margins: window.theater ? 18 : 10
-                        height: 80
-                        radius: 15
-                        color: "#ed191b22"
+                        anchors.margins: window.theater ? 20 : 14
+                        height: 68
+                        radius: 20
+                        color: Theme.glass
                         border.color: Theme.line
                         opacity: ["playing", "paused", "ended"].includes(library.media.state)
                                  && (!window.theater || window.hudAwake || library.media.state !== "playing") ? 1 : 0
@@ -499,8 +644,11 @@ ApplicationWindow {
                         Behavior on opacity { NumberAnimation { duration: Theme.reveal; easing.type: Easing.OutCubic } }
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 0
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            anchors.topMargin: 6
+                            anchors.bottomMargin: 8
+                            spacing: 4
                             MotionSlider {
                                 id: progress
                                 objectName: "progressSlider"
@@ -523,22 +671,26 @@ ApplicationWindow {
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 7
+                                spacing: 6
                                 MotionButton {
                                     objectName: "pauseButton"
-                                    touch: 37
+                                    touch: 34
                                     iconName: library.media.state === "ended" ? "replay" : library.media.state === "paused" ? "play" : "pause"
                                     hint: library.media.state === "ended" ? "重播" : library.media.state === "paused" ? "继续" : "暂停"
                                     appearance: "primary"
                                     onClicked: library.togglePause()
                                 }
-                                MotionButton { touch: 34; iconName: "stop"; appearance: "quiet"; hint: "停止播放"; onClicked: library.stopPlayback() }
+                                MotionButton { touch: 32; iconName: "stop"; appearance: "quiet"; hint: "停止播放"; onClicked: library.stopPlayback() }
                                 Text {
-                                    text: window.timeText(progress.pressed ? progress.value : library.position) + " / " + (library.media.duration ? window.timeText(library.media.duration) : "—")
-                                    color: Theme.muted; font.pixelSize: 11
+                                    Layout.leftMargin: 2
+                                    Layout.minimumWidth: 96
+                                    text: window.timeText(progress.pressed ? progress.value : library.position) + " / " + (library.media.duration ? window.timeText(library.media.duration) : "--:--")
+                                    color: Theme.muted
+                                    font.family: Theme.monoFamily
+                                    font.pixelSize: 11
                                 }
                                 Text {
-                                    Layout.fillWidth: true; Layout.leftMargin: 5
+                                    Layout.fillWidth: true; Layout.leftMargin: 6
                                     text: library.media.message || library.media.title
                                     color: library.media.message ? Theme.danger : Theme.text
                                     font.family: Theme.family; font.pixelSize: 12; elide: Text.ElideRight
@@ -553,13 +705,21 @@ ApplicationWindow {
                                 }
                                 MotionSlider {
                                     id: volumeSlider
-                                    Layout.preferredWidth: 76; from: 0; to: 100; value: library.volume
+                                    Layout.preferredWidth: 74; from: 0; to: 100; value: library.volume
                                     Accessible.name: "音量"
                                     onMoved: library.setVolume(Math.round(value))
                                 }
                                 MotionButton {
+                                    objectName: "subtitleButton"
+                                    touch: 32; iconName: "captions"
+                                    hint: library.subtitles.active ? "本地中文字幕（已开启）" : "本地中文字幕"
+                                    appearance: "quiet"
+                                    activeDot: library.subtitles.active
+                                    onClicked: subtitleDialog.open()
+                                }
+                                MotionButton {
                                     objectName: "fullscreenButton"
-                                    touch: 34; appearance: "quiet"; iconName: window.theater ? "exitFull" : "fullscreen"
+                                    touch: 32; appearance: "quiet"; iconName: window.theater ? "exitFull" : "fullscreen"
                                     hint: window.theater ? "退出全屏" : "全屏（F11）"
                                     onClicked: window.toggleTheater()
                                 }
@@ -571,8 +731,8 @@ ApplicationWindow {
                         objectName: "closeVideoButton"
                         anchors.top: parent.top
                         anchors.right: parent.right
-                        anchors.margins: window.theater ? 18 : 12
-                        touch: 36
+                        anchors.margins: window.theater ? 18 : 14
+                        touch: 34
                         iconName: "close"
                         text: library.media.state === "idle" ? "关闭详情" : "关闭视频"
                         enabled: stage.hasContent && (!window.theater || window.hudAwake || library.media.state !== "playing")
@@ -583,6 +743,15 @@ ApplicationWindow {
                             library.closeVideo()
                             if (window.theater) window.toggleTheater()
                         }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: !window.theater
+                        color: "transparent"
+                        radius: Theme.radiusLg
+                        border.color: Theme.line
+                        z: 4
                     }
                 }
 
@@ -595,23 +764,23 @@ ApplicationWindow {
                     sourceComponent: Component {
                         Rectangle {
                             implicitHeight: rack.implicitHeight + 24
-                            color: Theme.rail
-                            radius: 17
+                            color: Theme.panel
+                            radius: Theme.radiusLg
                             border.color: Theme.line
                             opacity: 0
                             NumberAnimation on opacity { from: 0; to: 1; duration: Theme.reveal }
                             ColumnLayout {
                                 id: rack
                                 anchors.fill: parent; anchors.margins: 12
-                                spacing: 8
+                                spacing: 9
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Text {
                                         Layout.fillWidth: true
                                         text: library.selection.title; elide: Text.ElideRight
-                                        color: Theme.text; font.family: Theme.family; font.pixelSize: 17; font.weight: Font.DemiBold
+                                        color: Theme.text; font.family: Theme.family; font.pixelSize: 16; font.weight: Font.DemiBold
                                     }
-                                    BusyIndicator { Layout.preferredWidth: 20; Layout.preferredHeight: 20; running: library.selection.pending; visible: running }
+                                    SpinRing { Layout.preferredWidth: 16; Layout.preferredHeight: 16; running: library.selection.pending }
                                     Text {
                                         Layout.maximumWidth: rack.width * .5
                                         text: library.selection.pending ? "正在获取播放线路…" : library.selection.status || library.selection.meta
@@ -620,7 +789,7 @@ ApplicationWindow {
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    spacing: 7
+                                    spacing: 8
                                     Picker {
                                         objectName: "sourcePicker"
                                         Layout.fillWidth: true; Layout.minimumWidth: 75
@@ -644,6 +813,7 @@ ApplicationWindow {
                                     }
                                     MotionButton {
                                         objectName: "playSelectionButton"
+                                        touch: 36
                                         text: "播放正片"; iconName: "play"; appearance: "primary"
                                         enabled: library.selection.episodeIndex >= 0
                                         onClicked: library.playSelection()
@@ -662,10 +832,10 @@ ApplicationWindow {
         z: 2
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: window.toastText ? 29 : 16
-        width: Math.min(window.width - 40, toastLabel.implicitWidth + 28)
-        height: toastLabel.implicitHeight + 22
-        color: Theme.elevated; border.color: Theme.line; radius: 12
+        anchors.bottomMargin: window.toastText ? 28 : 16
+        width: Math.min(window.width - 40, toastLabel.implicitWidth + 32)
+        height: toastLabel.implicitHeight + 20
+        color: Theme.panel; border.color: Theme.lineStrong; radius: height / 2
         opacity: window.toastText.length ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.reveal } }

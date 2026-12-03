@@ -6,28 +6,35 @@ Button {
     property string iconName: ""
     property string hint: ""
     property string appearance: "secondary"
-    property int touch: 40
+    property int touch: 38
+    property int cornerRadius: -1
+    property bool activeDot: false
     readonly property bool primary: appearance === "primary"
     readonly property bool quiet: appearance === "quiet" || appearance === "close"
-    readonly property color ink: enabled ? (primary ? Theme.accentInk : Theme.text) : Theme.subdued
+    readonly property color ink: enabled
+                                 ? (primary ? Theme.accentInk : activeDot ? Theme.accent : Theme.text)
+                                 : Theme.subdued
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     padding: 0
     implicitHeight: touch
-    implicitWidth: text.length ? Math.max(touch, buttonContent.implicitWidth + 24) : touch
-    scale: down ? .96 : 1
+    implicitWidth: text.length ? Math.max(touch, buttonContent.implicitWidth + 28) : touch
+    scale: down && cornerRadius !== 0 ? .97 : 1
     Accessible.name: text || hint
     Behavior on scale { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
 
     HoverHandler { enabled: control.enabled; cursorShape: Qt.PointingHandCursor }
 
     background: Rectangle {
-        radius: Math.min(12, control.height / 3)
-        color: !control.enabled ? "#202229" : control.primary ? (control.hovered ? Theme.accentHover : Theme.accent)
-              : control.appearance === "close" && control.hovered ? "#5a2b28"
-              : control.hovered || control.down ? Theme.hovered : control.quiet ? "transparent" : Theme.elevated
-        border.width: control.visualFocus || (!control.quiet && !control.primary) ? 1 : 0
-        border.color: control.visualFocus ? Theme.accent : Theme.line
+        radius: control.cornerRadius >= 0 ? control.cornerRadius : control.height / 2
+        color: !control.enabled ? "#1a1d25"
+              : control.primary ? (control.hovered ? Theme.accentHover : Theme.accent)
+              : control.appearance === "close" && control.hovered ? "#c42b1c"
+              : control.hovered || control.down ? Theme.hovered
+              : control.activeDot ? Theme.accentSoft
+              : control.quiet ? "transparent" : Theme.elevated
+        border.width: control.visualFocus || control.activeDot ? 1 : 0
+        border.color: control.visualFocus ? Theme.accent : Theme.lineAccent
         Behavior on color { ColorAnimation { duration: Theme.quick } }
         Behavior on border.color { ColorAnimation { duration: Theme.quick } }
     }
@@ -52,8 +59,33 @@ Button {
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
+        Rectangle {
+            visible: control.activeDot
+            width: 5
+            height: 5
+            radius: 2.5
+            color: Theme.accent
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.topMargin: 5
+            anchors.rightMargin: 5
+        }
     }
-    ToolTip.visible: hovered && hint.length > 0
-    ToolTip.text: hint
-    ToolTip.delay: 550
+    ToolTip {
+        visible: control.hovered && control.hint.length > 0
+        text: control.hint
+        delay: 500
+        padding: 8
+        contentItem: Text {
+            text: control.hint
+            color: Theme.text
+            font.family: Theme.family
+            font.pixelSize: 11
+        }
+        background: Rectangle {
+            color: Theme.panel
+            radius: Theme.radiusSm
+            border.color: Theme.lineStrong
+        }
+    }
 }

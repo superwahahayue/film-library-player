@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 Slider {
     id: control
     hoverEnabled: true
-    implicitHeight: 23
+    implicitHeight: 22
     leftPadding: 8
     rightPadding: 8
     focusPolicy: Qt.StrongFocus
@@ -20,27 +20,41 @@ Slider {
         width: control.availableWidth
         height: control.hovered || control.pressed ? 5 : 3
         radius: height / 2
-        color: Theme.line
+        color: "#26ffffff"
         Behavior on height { NumberAnimation { duration: Theme.quick } }
         Rectangle {
             width: Math.max(0, parent.width * control.visualPosition)
             height: parent.height
             radius: height / 2
-            color: control.enabled ? Theme.accent : Theme.line
+            color: control.enabled ? Theme.accent : "#30ffffff"
         }
     }
-    handle: Rectangle {
-        width: 11
-        height: 11
-        radius: width / 2
+    handle: Item {
+        width: 16
+        height: 16
         x: control.leftPadding + control.visualPosition * control.availableWidth - width / 2
         y: (control.height - height) / 2
-        color: Theme.accent
-        border.width: control.visualFocus ? 1 : 0
-        border.color: Theme.text
-        scale: control.pressed ? 1.26 : 1
-        opacity: !control.enabled ? 0 : control.hovered || control.pressed || control.visualFocus ? 1 : .78
+        opacity: !control.enabled ? 0 : control.hovered || control.pressed || control.visualFocus ? 1 : .82
         Behavior on opacity { NumberAnimation { duration: Theme.quick } }
-        Behavior on scale { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: control.pressed ? 16 : control.hovered ? 14 : 0
+            height: width
+            radius: width / 2
+            color: Theme.accentSoft
+            Behavior on width { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: 10
+            height: 10
+            radius: 5
+            color: Theme.accent
+            border.width: control.visualFocus ? 1.5 : 0
+            border.color: Theme.text
+            scale: control.pressed ? 1.2 : 1
+            Behavior on scale { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
+        }
     }
 }
