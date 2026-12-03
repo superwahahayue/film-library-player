@@ -1,7 +1,7 @@
 from pathlib import Path
 
 project = Path(SPECPATH)
-assets = [('qml', 'qml'), ('cover.png', '.'), ('demo.mp4', '.'), ('icon.ico', '.'), ('sources.json', '.')]
+assets = [('qml', 'qml'), ('cover.png', '.'), ('icon.ico', '.'), ('sources.json', '.')]
 
 a = Analysis(
     [str(project / 'app.py')],

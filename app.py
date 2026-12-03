@@ -18,7 +18,10 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtQuickControls2 import QQuickStyle
 
-from catalog import Film, details, episode_identity, fetch_items, http_url, import_sources, is_direct_media, search, title_key
+from catalog import (
+    Film, details, episode_identity, fetch_manifest, http_url, import_sources,
+    is_direct_media, normalize_code, probe_source, search, title_key,
+)
 from playback import Playback
 
 
@@ -35,7 +38,7 @@ def load_data(path):
 
 
 class ResultsModel(QAbstractListModel):
-    FilmKey, FilmTitle, FilmYear, FilmKind, ProviderCount = range(Qt.ItemDataRole.UserRole + 1, Qt.ItemDataRole.UserRole + 6)
+    FilmKey, FilmTitle, FilmYear, FilmKind, ProviderCount, FilmCode = range(Qt.ItemDataRole.UserRole + 1, Qt.ItemDataRole.UserRole + 7)
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -43,10 +46,11 @@ class ResultsModel(QAbstractListModel):
         self.ordering = []
         self.groups = {}
         self.query = ''
+        self.code = ''
 
     def roleNames(self):
         return {self.FilmKey: b'filmKey', self.FilmTitle: b'filmTitle', self.FilmYear: b'filmYear',
-                self.FilmKind: b'filmKind', self.ProviderCount: b'providerCount'}
+                self.FilmKind: b'filmKind', self.ProviderCount: b'providerCount', self.FilmCode: b'filmCode'}
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -58,19 +62,20 @@ class ResultsModel(QAbstractListModel):
         group = self.groups[key]
         first = group[0]
         return {self.FilmKey: key, self.FilmTitle: first.title, self.FilmYear: first.year,
-                self.FilmKind: first.category, self.ProviderCount: len(group)}.get(role)
+                self.FilmKind: first.category, self.ProviderCount: len(group), self.FilmCode: first.code}.get(role)
 
-    def reset(self, query):
+    def reset(self, query, code):
         self.beginResetModel()
         self.rows.clear()
         self.ordering.clear()
         self.groups.clear()
         self.query = title_key(query)
+        self.code = code
         self.endResetModel()
 
     def add(self, film):
         name = title_key(film.title)
-        key = json.dumps((name, film.year), ensure_ascii=False)
+        key = f'code:{film.code}' if self.code and film.code else json.dumps((name, film.year), ensure_ascii=False)
         if key in self.groups:
             group = self.groups[key]
             if not any(item.source.url == film.source.url and item.id == film.id for item in group):
@@ -94,6 +99,9 @@ class FrameProvider(QQuickImageProvider):
 
     def update(self, frame):
         self.image = QImage(frame.tobytes(), frame.width, frame.height, frame.width * 3, QImage.Format.Format_RGB888).copy()
+
+    def clear(self):
+        self.image = QImage()
 
     def requestImage(self, _identifier, size, _requested):
         if size is not None and not self.image.isNull():
@@ -150,7 +158,8 @@ class Library(QObject):
         old_volume = self.store.get('volume')
         self._volume = max(0, min(100, old_volume)) if isinstance(old_volume, int) else 75
         self._source_feedback = ''
-        self._telemetry = {'busy': False, 'done': 0, 'total': 0, 'errors': 0, 'searched': False}
+        self._manifest_busy = False
+        self._telemetry = {'busy': False, 'done': 0, 'total': 0, 'errors': 0, 'searched': False, 'code': ''}
         self._results = ResultsModel(self)
         self.search_id = 0
         self.stop_search = Event()
@@ -190,7 +199,8 @@ class Library(QObject):
 
     @Property('QVariantList', notify=sourcesChanged)
     def sources(self):
-        return [{'name': source.name, 'url': source.url, 'enabled': source.url not in self.disabled} for source in self._sources]
+        return [{'name': source.name, 'url': source.url, 'kind': source.kind,
+                 'enabled': source.url not in self.disabled} for source in self._sources]
 
     @Property(int, notify=sourcesChanged)
     def enabledCount(self):
@@ -199,6 +209,10 @@ class Library(QObject):
     @Property(str, notify=sourceFeedbackChanged)
     def sourceFeedback(self):
         return self._source_feedback
+
+    @Property(bool, notify=sourceFeedbackChanged)
+    def manifestBusy(self):
+        return self._manifest_busy
 
     @Property('QVariantMap', notify=searchChanged)
     def searchState(self):
@@ -210,7 +224,7 @@ class Library(QObject):
         episodes = self.lines[self.line_index][1] if self.line_index >= 0 else ()
         film = self.film
         return {'key': self.selected_key, 'title': film.title if film else '',
-                'meta': '  ·  '.join(value for value in (film.year, film.category, film.note) if value) if film else '',
+                'meta': '  ·  '.join(value for value in (film.code, film.year, film.category, film.note) if value) if film else '',
                 'providers': [item.source.name for item in group], 'sourceIndex': self.source_index,
                 'lines': [name for name, _ in self.lines], 'lineIndex': self.line_index,
                 'episodes': [name for name, _ in episodes], 'episodeIndex': self.episode_index,
@@ -256,7 +270,26 @@ class Library(QObject):
             self._sources.extend(added)
             self.sourcesChanged.emit()
             self.save()
-        self.show_feedback(f'已导入 {len(added)} 个，跳过 {invalid} 个无效地址和 {duplicates} 个重复地址。')
+        self.show_feedback(f'已导入 {len(added)} 个，跳过 {invalid} 个无效条目和 {duplicates} 个重复地址。')
+
+    @Slot(str)
+    def importManifest(self, value):
+        if self._manifest_busy:
+            return
+        url = http_url(value)
+        if not url:
+            self.show_feedback('请输入 HTTP 或 HTTPS 清单地址。')
+            return
+        self._manifest_busy = True
+        self.show_feedback('正在下载片源清单…')
+
+        def download():
+            try:
+                self.mailbox.put(('manifest', (fetch_manifest(url), '')))
+            except (ValueError, OSError) as error:
+                self.mailbox.put(('manifest', ('', str(error))))
+
+        Thread(target=download, daemon=True).start()
 
     @Slot('QVariantList')
     def toggleSources(self, urls):
@@ -287,8 +320,7 @@ class Library(QObject):
 
         def probe():
             try:
-                count = len(fetch_items(source, ac='list'))
-                text = f'{source.name} · 目录可读取（当前页 {count} 条）'
+                text = f'{source.name} · {probe_source(source)}'
             except (ValueError, OSError) as error:
                 text = f'{source.name} · {error}'
             self.mailbox.put(('probe', text))
@@ -296,11 +328,18 @@ class Library(QObject):
         Thread(target=probe, daemon=True).start()
 
     @Slot(str, result=bool)
-    def runSearch(self, query):
+    @Slot(str, str, result=bool)
+    def runSearch(self, query, mode='auto'):
         query = query.strip()
         if not title_key(query):
-            self.notice.emit('请输入电影或剧集名称。')
+            self.notice.emit('请输入片名或番号。')
             return False
+        code = normalize_code(query) if mode != 'title' else ''
+        if mode == 'code' and not code:
+            self.notice.emit('请输入完整番号，例如 ABC-123。')
+            return False
+        if mode == 'auto' and not query.isupper() and any(char.isspace() for char in query) and not code.startswith('FC2-PPV-'):
+            code = ''
         active = [source for source in self._sources if source.url not in self.disabled]
         if not active:
             self.notice.emit('请先启用至少一个片源。')
@@ -308,25 +347,26 @@ class Library(QObject):
         self.stop_search.set()
         self.stop_search = Event()
         self.search_id += 1
-        self._results.reset(query)
+        self._results.reset(query, code)
         self.selectFilm('')
-        self._telemetry = {'busy': True, 'done': 0, 'total': len(active), 'errors': 0, 'searched': True}
+        self._telemetry = {'busy': True, 'done': 0, 'total': len(active), 'errors': 0,
+                           'searched': True, 'code': self._results.code}
         self.searchChanged.emit()
         pending = SimpleQueue()
         for source in active:
             pending.put(source)
         for _ in range(min(6, len(active))):
-            Thread(target=self.search_queue, args=(pending, query, self.search_id, self.stop_search), daemon=True).start()
+            Thread(target=self.search_queue, args=(pending, query, code, self.search_id, self.stop_search), daemon=True).start()
         return True
 
-    def search_queue(self, pending, query, search_id, stopped):
+    def search_queue(self, pending, query, code, search_id, stopped):
         while not stopped.is_set():
             try:
                 source = pending.get_nowait()
             except Empty:
                 return
             try:
-                films, error = search(source, query), False
+                films, error = search(source, query, code=code, stopped=stopped), False
             except (OSError, ValueError):
                 films, error = [], True
             self.mailbox.put(('results', (search_id, films, error)))
@@ -425,21 +465,17 @@ class Library(QObject):
         self.start_playback(url, '播放链接')
         return True
 
-    @Slot()
-    def openDemo(self):
-        self.start_playback(str(HERE / 'demo.mp4'), '内置播放演示', local=True, resume=False)
-
-    def start_playback(self, address, title, local=False, resume=True, identity=None, key=None, restart=False,
+    def start_playback(self, address, title, local=False, identity=None, key=None, restart=False,
                        route=None, recovery=None):
         if self.player:
             self.remember()
             self.player.stop()
         key = key or hashlib.sha256((identity or address).encode()).hexdigest()
-        self.playing = {'address': address, 'title': title, 'local': local, 'key': key, 'resume': resume}
+        self.playing = {'address': address, 'title': title, 'local': local, 'key': key}
         self.route, self.recovery = route, recovery
         if not recovery:
             self.route_selection = self.selection_stamp() if route else None
-        initial = self.history.get(key, 0) if resume and not restart else 0
+        initial = self.history.get(key, 0) if not restart else 0
         if recovery:
             initial = recovery.position
         self.player = Playback(address, start=initial, volume=self._volume, local=local)
@@ -475,11 +511,17 @@ class Library(QObject):
         self.player = self.playing = None
         self.route = self.route_selection = self.recovery = None
         self.state, self.playback_message = 'idle', ''
+        self.provider.clear()
         self._frame_url = ''
-        self._position = self.duration = 0.0
+        self._position = self.duration = self.last_saved = 0.0
         self.frameChanged.emit()
         self.positionChanged.emit()
         self.mediaChanged.emit()
+
+    @Slot()
+    def closeVideo(self):
+        self.stopPlayback()
+        self.selectFilm('')
 
     @Slot(float)
     def seek(self, position):
@@ -512,9 +554,10 @@ class Library(QObject):
         if key is None:
             return False
         original = route.film
-        group = self._results.groups.get(route.film_key, []) if original.year else []
-        sources = [(original, True)] if original.source.url not in self.disabled else []
-        others = [film for film in group if film.source.url != original.source.url and film.source.url not in self.disabled]
+        group = self._results.groups.get(route.film_key, []) if original.year or route.film_key.startswith('code:') else []
+        active = {source.url for source in self._sources if source.url not in self.disabled}
+        sources = [(original, True)] if original.source.url in active else []
+        others = [film for film in group if film.source.url != original.source.url and film.source.url in active]
         sources.extend((film, False) for film in others[:7])
         if not sources:
             return False
@@ -547,8 +590,9 @@ class Library(QObject):
                 pass  # Known alternates remain usable even when refreshing the detail fails.
             same_title = title_key(film.title) == title_key(original.title)
             same_year = not original.year or film.year == original.year
+            same_code = recovery.film_key.startswith('code:') and film.code == original.code
             routes = []
-            if same_title and same_year:
+            if same_code or (same_title and same_year):
                 routes = [EpisodeRoute(recovery.film_key, film, line_index, episode_index)
                           for line_index, (_, episodes) in enumerate(film.lines)
                           for episode_index, (label, url) in enumerate(episodes)
@@ -572,7 +616,7 @@ class Library(QObject):
             return
         while recovery.attempts < 4 and recovery.candidates:
             route = recovery.candidates.popleft()
-            if route.film.source.url in self.disabled:
+            if not any(source.url == route.film.source.url and source.url not in self.disabled for source in self._sources):
                 continue
             recovery.attempts += 1
             recovery.trying = True
@@ -646,6 +690,13 @@ class Library(QObject):
                 self.accept_detail(*value)
             elif kind == 'probe':
                 self.show_feedback(value)
+            elif kind == 'manifest':
+                self._manifest_busy = False
+                manifest, error = value
+                if error:
+                    self.show_feedback(error)
+                else:
+                    self.importSources(manifest)
             elif kind == 'alternatives':
                 self.accept_alternatives(*value)
         player = self.player
@@ -670,7 +721,7 @@ class Library(QObject):
                 self.finish_recovery()
 
     def remember(self):
-        if not self.playing or not self.playing['resume']:
+        if not self.playing:
             return
         key = self.playing['key']
         if self.state == 'ended' or (self.duration and self._position >= self.duration - 3):

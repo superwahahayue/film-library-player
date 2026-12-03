@@ -99,6 +99,8 @@ class Playback:
         try:
             address = str(Path(self.address).resolve()) if self.local else self.address
             with av.open(address, timeout=(15.0, 8.0), options={'protocol_whitelist': protocols}) as media:
+                if self.stopped.is_set():
+                    return
                 video = next(iter(media.streams.video), None)
                 track = next(iter(media.streams.audio), None)
                 if video is None:

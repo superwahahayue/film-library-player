@@ -71,7 +71,8 @@ ApplicationWindow {
     }
 
     function submitSearch() {
-        if (library.runSearch(searchField.text)) searchResults.forceActiveFocus()
+        if (library.runSearch(searchField.text, ["auto", "title", "code"][searchMode.currentIndex]))
+            searchResults.forceActiveFocus()
     }
 
     Component.onCompleted: openAnimation.start()
@@ -197,7 +198,20 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 16
                     spacing: 13
-                    Text { text: "搜索片库"; color: Theme.text; font.family: Theme.family; font.pixelSize: 22; font.weight: Font.DemiBold }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "搜索片库"; color: Theme.text; font.family: Theme.family; font.pixelSize: 22; font.weight: Font.DemiBold }
+                        Item { Layout.fillWidth: true }
+                        Picker {
+                            id: searchMode
+                            objectName: "searchMode"
+                            Accessible.name: "搜索方式"
+                            Layout.preferredWidth: 78
+                            Layout.preferredHeight: 32
+                            model: ["自动", "片名", "番号"]
+                            currentIndex: 0
+                        }
+                    }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 7
@@ -212,7 +226,7 @@ ApplicationWindow {
                             color: Theme.text
                             selectionColor: Theme.selected
                             selectedTextColor: Theme.text
-                            placeholderText: "电影名或剧集名"
+                            placeholderText: ["片名或番号", "输入片名", "例如 ABC-123"][searchMode.currentIndex]
                             placeholderTextColor: Theme.subdued
                             selectByMouse: true
                             leftPadding: 35
@@ -235,7 +249,7 @@ ApplicationWindow {
                             text: library.searchState.busy
                                   ? "正在查询 " + library.searchState.done + " / " + library.searchState.total
                                   : library.searchState.searched
-                                    ? searchResults.count + " 部结果" + (library.searchState.errors ? "  ·  " + library.searchState.errors + " 个源未响应" : "")
+                                    ? searchResults.count + " 部结果" + (library.searchState.errors ? "  ·  " + library.searchState.errors + " 个源查询失败" : "")
                                     : "已启用 " + library.enabledCount + " 个片源"
                             color: Theme.muted; font.family: Theme.family; font.pixelSize: 12; elide: Text.ElideRight
                         }
@@ -277,6 +291,7 @@ ApplicationWindow {
                                 required property string filmTitle
                                 required property string filmYear
                                 required property string filmKind
+                                required property string filmCode
                                 required property int providerCount
                                 readonly property bool selected: library.selection.key === filmKey
                                 width: ListView.view.width - 5
@@ -307,7 +322,7 @@ ApplicationWindow {
                                         }
                                         Text {
                                             Layout.fillWidth: true
-                                            text: [resultRow.filmYear, resultRow.filmKind, resultRow.providerCount + " 个片源"].filter(Boolean).join("  ·  ")
+                                            text: [resultRow.filmCode, resultRow.filmYear, resultRow.filmKind, resultRow.providerCount + " 个片源"].filter(Boolean).join("  ·  ")
                                             color: Theme.subdued; font.family: Theme.family; font.pixelSize: 11; elide: Text.ElideRight
                                         }
                                     }
@@ -330,14 +345,15 @@ ApplicationWindow {
                                 Glyph { anchors.centerIn: parent; name: library.searchState.busy ? "layers" : "film"; ink: Theme.accent }
                             }
                             Text {
-                                text: library.searchState.busy ? "正在找片" : library.searchState.searched ? "未找到匹配影片" : "搜一部电影或剧集"
+                                text: library.searchState.busy ? "正在找片" : library.searchState.searched ? "未找到匹配影片" : "按片名或番号查找"
                                 color: Theme.text; font.family: Theme.family; font.pixelSize: 15; font.weight: Font.DemiBold
                             }
                             Text {
                                 Layout.fillWidth: true
                                 text: library.searchState.busy ? "各片源返回的结果会陆续出现。"
+                                      : library.searchState.code ? "当前片源未返回 " + library.searchState.code + " 的匹配结果。"
                                       : library.searchState.searched ? "试试简短片名或常用译名。"
-                                      : library.enabledCount ? "结果会按片名和年份合并，可在播放前切换来源。"
+                                      : library.enabledCount ? "例如 ABC-123，也可以输入 ABC123。"
                                       : "导入或启用片源后即可搜索。"
                                 color: Theme.muted; font.family: Theme.family; font.pixelSize: 12; wrapMode: Text.Wrap
                             }
@@ -362,6 +378,7 @@ ApplicationWindow {
                     border.color: window.theater ? Theme.dark : Theme.line
                     readonly property bool playbackVisible: library.frameUrl.length > 0
                     readonly property bool working: library.media.state === "loading" || (!playbackVisible && library.media.state === "playing")
+                    readonly property bool hasContent: library.media.state !== "idle" || library.selection.key.length > 0
 
                     Image {
                         anchors.fill: parent
@@ -422,11 +439,12 @@ ApplicationWindow {
                             text: "搜索在线片源，或打开本地视频。"
                             color: "#dbdce3"; font.family: Theme.family; font.pixelSize: 14; wrapMode: Text.Wrap
                         }
-                        RowLayout {
+                        MotionButton {
                             Layout.topMargin: 8
-                            spacing: 8
-                            MotionButton { objectName: "demoButton"; text: "播放演示"; iconName: "play"; appearance: "primary"; onClicked: library.openDemo() }
-                            MotionButton { text: "本地视频"; iconName: "folder"; onClicked: fileDialog.open() }
+                            text: "本地视频"
+                            iconName: "folder"
+                            appearance: "primary"
+                            onClicked: fileDialog.open()
                         }
                     }
 
@@ -548,10 +566,29 @@ ApplicationWindow {
                             }
                         }
                     }
+
+                    MotionButton {
+                        objectName: "closeVideoButton"
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: window.theater ? 18 : 12
+                        touch: 36
+                        iconName: "close"
+                        text: library.media.state === "idle" ? "关闭详情" : "关闭视频"
+                        enabled: stage.hasContent && (!window.theater || window.hudAwake || library.media.state !== "playing")
+                        opacity: enabled ? 1 : 0
+                        visible: opacity > 0
+                        Behavior on opacity { NumberAnimation { duration: Theme.quick } }
+                        onClicked: {
+                            library.closeVideo()
+                            if (window.theater) window.toggleTheater()
+                        }
+                    }
                 }
 
                 Loader {
                     id: filmTools
+                    objectName: "filmTools"
                     Layout.fillWidth: true
                     active: !window.theater && library.selection.key.length > 0
                     visible: active

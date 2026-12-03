@@ -130,7 +130,9 @@ Popup {
                                     font.family: Theme.family; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight
                                 }
                                 Text {
-                                    Layout.fillWidth: true; text: sourceRow.modelData.url; color: Theme.subdued
+                                    Layout.fillWidth: true
+                                    text: (sourceRow.modelData.kind === "json" ? "JSON 扩展  ·  " : "") + sourceRow.modelData.url
+                                    color: Theme.subdued
                                     font.pixelSize: 11; elide: Text.ElideMiddle
                                 }
                             }
@@ -176,7 +178,7 @@ Popup {
                     padding: 10
                     color: Theme.text
                     placeholderTextColor: Theme.subdued
-                    placeholderText: "粘贴 JSON、TVBox JSON 或每行一个「名称|接口地址」"
+                    placeholderText: "粘贴片源 JSON、清单链接或「名称|接口地址」"
                     font.family: Theme.family
                     font.pixelSize: 12
                     selectByMouse: true
@@ -196,9 +198,15 @@ Popup {
                 }
                 Item { Layout.fillWidth: true }
                 MotionButton {
+                    objectName: "importManifestButton"
+                    text: library.manifestBusy ? "下载中…" : "从清单链接导入"
+                    enabled: !library.manifestBusy && /^https?:\/\/\S+$/i.test(sourceText.text.trim())
+                    onClicked: library.importManifest(sourceText.text)
+                }
+                MotionButton {
                     objectName: "importSourcesButton"
                     text: "导入"; appearance: "primary"
-                    enabled: sourceText.text.trim().length > 0
+                    enabled: !library.manifestBusy && sourceText.text.trim().length > 0
                     onClicked: library.importSources(sourceText.text)
                 }
             }

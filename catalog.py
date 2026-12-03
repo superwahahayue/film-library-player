@@ -1,6 +1,6 @@
-"""Import and query MacCMS-compatible catalog endpoints."""
+"""Import source configurations and query catalog providers."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import re
 import unicodedata
@@ -14,6 +14,8 @@ import xml.etree.ElementTree as ET
 class Source:
     name: str
     url: str
+    kind: str = 'maccms'
+    detail_url: str = ''
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ class Film:
     note: str
     description: str
     lines: tuple
+    code: str = ''
 
 
 def http_url(value):
@@ -67,6 +70,8 @@ def source_entries(raw):
         if isinstance(data, list):
             return data
         if isinstance(data, dict):
+            if 'pluginLists' in data:
+                raise ValueError('这是 CloudStream 扩展仓库，请导入本播放器的 JSON 片源清单。')
             if isinstance(data.get('sources'), list):
                 return data['sources']
             if isinstance(data.get('sites'), list):
@@ -92,14 +97,20 @@ def import_sources(raw, existing=()):
     for entry in source_entries(raw):
         if isinstance(entry, str):
             entry = {'url': entry}
-        url = http_url(entry.get('url') or entry.get('api') or entry.get('endpoint')) if isinstance(entry, dict) else ''
-        if not url:
+        if not isinstance(entry, dict):
+            invalid += 1
+            continue
+        url = http_url(entry.get('url') or entry.get('api') or entry.get('endpoint'))
+        kind = entry.get('kind', 'maccms')
+        detail_url = http_url(entry.get('detail_url'))
+        if (not url or kind not in ('maccms', 'json') or
+                (entry.get('detail_url') and (not detail_url or kind != 'json'))):
             invalid += 1
         elif url in seen:
             duplicates += 1
         else:
             name = str(entry.get('name') or '').strip() or urlsplit(url).hostname
-            added.append(Source(name[:80], url))
+            added.append(Source(name[:80], url, kind, detail_url))
             seen.add(url)
     return added, invalid, duplicates
 
@@ -118,7 +129,8 @@ def parse_payload(body):
         if root.tag not in ('rss', 'list'):
             raise ValueError('接口未返回点播 XML。')
         aliases = {'id': 'vod_id', 'name': 'vod_name', 'year': 'vod_year',
-                   'type': 'type_name', 'note': 'vod_remarks', 'des': 'vod_content'}
+                   'type': 'type_name', 'note': 'vod_remarks', 'des': 'vod_content',
+                   'code': 'vod_code', 'number': 'vod_number'}
         items = []
         for item in root.iter('video'):
             values = {field: item.findtext(tag, '') for tag, field in aliases.items()}
@@ -130,8 +142,8 @@ def parse_payload(body):
     raise ValueError('接口未返回片库 JSON 或 XML。')
 
 
-def fetch_items(source, *, fresh=False, **params):
-    parts = urlsplit(source.url)
+def fetch_body(endpoint, *, fresh=False, **params):
+    parts = urlsplit(endpoint)
     query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key not in params]
     url = urlunsplit(parts._replace(query=urlencode(query + list(params.items()))))
     headers = {'Accept': 'application/json, application/xml, text/xml, */*', 'User-Agent': 'FilmLibrary/1.0'}
@@ -143,17 +155,82 @@ def fetch_items(source, *, fresh=False, **params):
             body = response.read(2_000_001)
         if len(body) > 2_000_000:
             raise ValueError('接口响应超过 2 MB。')
-        return parse_payload(body)
+        return body
     except HTTPError as error:
         raise ValueError(f'HTTP {error.code}') from error
     except (URLError, TimeoutError, OSError) as error:
         raise ValueError('连接失败或超时。') from error
+
+
+def fetch_items(source, *, fresh=False, **params):
+    try:
+        return parse_payload(fetch_body(source.url, fresh=fresh, **params))
     except (ET.ParseError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError('片库数据格式有误。') from error
 
 
+def fetch_json(endpoint, *, fresh=False, **params):
+    try:
+        return json.loads(fetch_body(endpoint, fresh=fresh, **params).decode('utf-8-sig'))
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError('接口未返回有效的 JSON。') from error
+
+
+def fetch_manifest(url):
+    data = fetch_json(url)
+    if isinstance(data, dict) and 'pluginLists' in data:
+        raise ValueError('这是 CloudStream 扩展仓库，请使用本播放器的 JSON 片源清单。')
+    if not isinstance(data, list) and not (isinstance(data, dict) and
+            (isinstance(data.get('sources'), list) or isinstance(data.get('sites'), list))):
+        raise ValueError('清单链接须返回 JSON 片源数组、sources 清单或 TVBox 清单。')
+    return json.dumps(data, ensure_ascii=False)
+
+
 def title_key(value):
     return re.sub(r'[^\w]+', '', unicodedata.normalize('NFKC', value).casefold())
+
+
+CODE_SEPARATOR = r'[\s_\-‐‑‒–—―−]*'
+CODE_BODY = (
+    rf'(?P<fc2>FC2){CODE_SEPARATOR}(?:PPV{CODE_SEPARATOR})?(?P<ppv>[0-9]{{4,10}})'
+    rf'|(?P<prefix>[0-9]?[A-Z]{{2,12}}){CODE_SEPARATOR}(?P<serial>[0-9]{{3,8}})'
+    rf'|(?P<date>[0-9]{{6}})[_\-‐‑‒–—―−](?P<dated_serial>[0-9]{{3,5}})'
+)
+CATALOG_CODE = re.compile(rf'(?<![A-Z0-9])(?:{CODE_BODY})(?![A-Z0-9])')
+
+
+def format_code(match):
+    if match['fc2']:
+        return f"FC2-PPV-{match['ppv']}"
+    if match['date']:
+        return f"{match['date']}-{match['dated_serial']}"
+    return f"{match['prefix']}-{match['serial']}"
+
+
+def normalize_code(value):
+    if isinstance(value, str):
+        match = CATALOG_CODE.fullmatch(unicodedata.normalize('NFKC', value).strip().upper())
+        if match:
+            return format_code(match)
+    return ''
+
+
+def title_codes(title):
+    normalized = unicodedata.normalize('NFKC', title).upper()
+    return (format_code(match) for match in CATALOG_CODE.finditer(normalized))
+
+
+def code_spellings(query, code):
+    if not code:
+        return (query,)
+    compact = code.replace('-', '')
+    if code.startswith('FC2-PPV-'):
+        alternative = code.replace('-PPV', '')
+    elif code[0].isdigit():
+        alternative = code.replace('-', '_')
+    else:
+        alternative = code.replace('-', ' ')
+    return tuple(dict.fromkeys((code, unicodedata.normalize('NFKC', query).upper(), compact, alternative)))
 
 
 def is_direct_media(url):
@@ -195,29 +272,123 @@ def parse_lines(item):
 
 
 def make_film(source, item):
+    code = normalize_code(item.get('vod_code')) or normalize_code(item.get('vod_number'))
     return Film(source, str(item.get('vod_id') or ''), str(item.get('vod_name') or '').strip(),
                 str(item.get('vod_year') or '').strip(), str(item.get('type_name') or '').strip(),
                 str(item.get('vod_remarks') or '').strip(), str(item.get('vod_content') or item.get('vod_blurb') or ''),
-                parse_lines(item))
+                parse_lines(item), code)
 
 
-def search(source, query):
+def make_json_film(source, item):
+    def field(name):
+        value = item.get(name)
+        return str(value).strip() if isinstance(value, (str, int)) else ''
+
+    lines = []
+    for line in object_list(item.get('lines')):
+        episodes = []
+        for episode in object_list(line.get('episodes')):
+            address = http_url(episode.get('url'))
+            if address:
+                name = str(episode.get('name') or f'第{len(episodes) + 1}集').strip()
+                episodes.append((name, address))
+        if episodes:
+            name = str(line.get('name') or f'线路 {len(lines) + 1}').strip()
+            lines.append((name, tuple(episodes)))
+    address = http_url(item.get('play_url'))
+    if not lines and address:
+        lines.append(('默认线路', (('正片', address),)))
+    code = normalize_code(field('code')) or normalize_code(field('number'))
+    return Film(source, field('id'), field('title') or code, field('year'), field('category'),
+                field('note'), field('description'), tuple(lines), code)
+
+
+def object_list(value):
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+class MacCMSProvider:
+    @staticmethod
+    def search_pages(source, query):
+        for action in ('videolist', 'list'):
+            yield lambda action=action: [make_film(source, item) for item in fetch_items(source, ac=action, wd=query)]
+
+    @staticmethod
+    def detail_pages(film, refresh):
+        for action in ('detail', 'videolist'):
+            yield lambda action=action: [make_film(film.source, item) for item in
+                                         fetch_items(film.source, fresh=refresh, ac=action, ids=film.id)]
+
+    @staticmethod
+    def probe(source):
+        return f'目录可读取（当前页 {len(fetch_items(source, ac="list"))} 条）'
+
+
+class JsonProvider:
+    @staticmethod
+    def search_page(source, query, *, fresh=False):
+        data = fetch_json(source.url, q=query, fresh=fresh)
+        rows = data.get('items') if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            raise ValueError('扩展接口的搜索响应须包含 items 数组。')
+        return [make_json_film(source, item) for item in object_list(rows)]
+
+    @classmethod
+    def search_pages(cls, source, query):
+        yield lambda: cls.search_page(source, query)
+
+    @classmethod
+    def detail_pages(cls, film, refresh):
+        source = film.source
+        if source.detail_url:
+            def fetch_detail():
+                data = fetch_json(source.detail_url, fresh=refresh, id=film.id)
+                item = data.get('item', data) if isinstance(data, dict) else None
+                if not isinstance(item, dict):
+                    raise ValueError('扩展接口的详情响应须包含影片对象。')
+                return [make_json_film(source, item)]
+            yield fetch_detail
+        else:
+            yield lambda: cls.search_page(source, film.code or film.title, fresh=refresh)
+
+    @classmethod
+    def probe(cls, source):
+        return f'搜索接口可读取（测试返回 {len(cls.search_page(source, "ABC-123"))} 条）'
+
+
+PROVIDERS = {'maccms': MacCMSProvider, 'json': JsonProvider}
+
+
+def probe_source(source):
+    return PROVIDERS[source.kind].probe(source)
+
+
+def search(source, query, *, code=None, stopped=None):
     query_key = title_key(query)
+    if code is None:
+        code = normalize_code(query)
+    provider = PROVIDERS[source.kind]
     last_error = None
     succeeded = False
-    for action in ('videolist', 'list'):
-        try:
-            rows = fetch_items(source, ac=action, wd=query)
-        except ValueError as error:
-            last_error = error
-            continue
-        succeeded = True
-        matches = [make_film(source, item) for item in rows
-                   if query_key in title_key(str(item.get('vod_name') or '')) and item.get('vod_name')]
-        if matches:
-            return matches[:40]
-    if not succeeded and last_error:
-        raise last_error
+    for spelling in code_spellings(query, code):
+        for load in provider.search_pages(source, spelling):
+            if stopped is not None and stopped.is_set():
+                return []
+            try:
+                films = load()
+            except ValueError as error:
+                last_error = error
+                continue
+            succeeded = True
+            if code:
+                matches = [replace(film, code=code) for film in films if film.title and
+                           (film.code == code or (not film.code and code in title_codes(film.title)))]
+            else:
+                matches = [film for film in films if film.title and query_key in title_key(film.title)]
+            if matches:
+                return matches[:40]
+        if not succeeded and last_error:
+            raise last_error
     return []
 
 
@@ -226,16 +397,14 @@ def details(film, *, refresh=False):
         return film
     if not film.id:
         raise ValueError('该条目缺少影片 ID 和播放地址。')
-    for action in ('detail', 'videolist'):
+    for load in PROVIDERS[film.source.kind].detail_pages(film, refresh):
         try:
-            matches = fetch_items(film.source, fresh=refresh, ac=action, ids=film.id)
+            matches = load()
         except ValueError:
             continue
-        for item in matches:
-            if str(item.get('vod_id') or '') == film.id:
-                updated = make_film(film.source, item)
-                if updated.lines:
-                    return Film(film.source, film.id, updated.title or film.title, updated.year or film.year,
-                                updated.category or film.category, updated.note or film.note,
-                                updated.description or film.description, updated.lines)
+        for updated in matches:
+            if updated.id == film.id and updated.lines and (not film.code or not updated.code or updated.code == film.code):
+                return Film(film.source, film.id, updated.title or film.title, updated.year or film.year,
+                            updated.category or film.category, updated.note or film.note,
+                            updated.description or film.description, updated.lines, updated.code or film.code)
     raise ValueError('这个源返回了片目，但详情没有可用的播放地址。')
