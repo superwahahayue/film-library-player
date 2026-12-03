@@ -345,12 +345,15 @@ ApplicationWindow {
                                 Glyph { anchors.centerIn: parent; name: library.searchState.busy ? "layers" : "film"; ink: Theme.accent }
                             }
                             Text {
-                                text: library.searchState.busy ? "正在找片" : library.searchState.searched ? "未找到匹配影片" : "按片名或番号查找"
+                                text: library.searchState.busy ? "正在找片"
+                                      : library.searchState.errors > 0 && library.searchState.errors === library.searchState.total ? "所有片源查询失败"
+                                      : library.searchState.searched ? "未找到匹配影片" : "按片名或番号查找"
                                 color: Theme.text; font.family: Theme.family; font.pixelSize: 15; font.weight: Font.DemiBold
                             }
                             Text {
                                 Layout.fillWidth: true
                                 text: library.searchState.busy ? "各片源返回的结果会陆续出现。"
+                                      : library.searchState.errors > 0 && library.searchState.errors === library.searchState.total ? "检查网络或代理，然后重试。可在片源管理中查看失败原因。"
                                       : library.searchState.code ? "当前片源未返回 " + library.searchState.code + " 的匹配结果。"
                                       : library.searchState.searched ? "试试简短片名或常用译名。"
                                       : library.enabledCount ? "例如 ABC-123，也可以输入 ABC123。"
@@ -647,6 +650,12 @@ ApplicationWindow {
                                         text: "播放正片"; iconName: "play"; appearance: "primary"
                                         enabled: library.selection.episodeIndex >= 0
                                         onClicked: library.playSelection()
+                                    }
+                                    MotionButton {
+                                        objectName: "openSourcePageButton"
+                                        text: "来源网页"; iconName: "link"; appearance: "quiet"
+                                        visible: !!library.selection.pageUrl && !library.selection.pending
+                                        onClicked: library.openSourcePage()
                                     }
                                 }
                             }

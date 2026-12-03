@@ -7,6 +7,11 @@ from pathlib import Path
 from queue import Empty, Full, Queue, SimpleQueue
 from threading import Event, Thread
 import time
+from urllib.parse import urlsplit
+from urllib.request import getproxies, proxy_bypass
+
+from hls_relay import HlsRelay, is_surrit
+from web_playback import USER_AGENT
 
 import av
 
@@ -75,11 +80,12 @@ class AudioOutput:
 
 
 class Playback:
-    def __init__(self, address, start=0, volume=75, local=False):
+    def __init__(self, address, start=0, volume=75, local=False, referer=''):
         self.address = address
         self.start_at = start
         self.volume = volume
         self.local = local
+        self.referer = referer
         self.events = SimpleQueue()
         self.frames = Queue(maxsize=1)
         self.commands = SimpleQueue()
@@ -95,10 +101,24 @@ class Playback:
 
     def run(self):
         audio = None
+        relay = None
         protocols = 'file,crypto,data' if self.local else 'http,https,httpproxy,tcp,tls,crypto'
         try:
             address = str(Path(self.address).resolve()) if self.local else self.address
-            with av.open(address, timeout=(15.0, 8.0), options={'protocol_whitelist': protocols}) as media:
+            options = {'protocol_whitelist': protocols}
+            if self.referer and is_surrit(address) and urlsplit(address).path.lower().endswith('.m3u8'):
+                relay = HlsRelay(self.referer)
+                address = relay.link(address)
+                options.update(allowed_extensions='ALL', extension_picky='0', http_proxy='')
+            elif self.referer:
+                page = urlsplit(self.referer)
+                options.update(user_agent=USER_AGENT, referer=self.referer,
+                               headers=f'Origin: {page.scheme}://{page.netloc}\r\n')
+                media_url = urlsplit(address)
+                proxy = getproxies().get(media_url.scheme)
+                if proxy and not proxy_bypass(media_url.netloc):
+                    options['http_proxy'] = proxy
+            with av.open(address, timeout=(15.0, 8.0), options=options) as media:
                 if self.stopped.is_set():
                     return
                 video = next(iter(media.streams.video), None)
@@ -127,6 +147,8 @@ class Playback:
         except Exception as error:
             self.report_error(f'播放器遇到错误（{type(error).__name__}）。')
         finally:
+            if relay:
+                relay.close()
             if audio:
                 audio.close()
 
