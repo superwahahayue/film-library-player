@@ -329,13 +329,14 @@ def run_script_search(plugin, source, query, code, stopped=None):
         if not title or not item_id:
             continue
         code_val = catalog.normalize_code(item.get('code'))
+        poster = catalog.http_url(item.get('poster') or item.get('cover') or item.get('thumb') or '')
         films.append(catalog.Film(
             source, item_id, title,
             str(item.get('year') or '').strip(),
             str(item.get('category') or plugin.category).strip(),
             str(item.get('note') or '脚本插件').strip(),
             str(item.get('description') or '').strip(),
-            (), code_val, page_url,
+            (), code_val, page_url, poster=poster,
         ))
     return films
 

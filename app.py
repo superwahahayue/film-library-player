@@ -26,6 +26,7 @@ from catalog import (
 from downloader import DownloadManager, default_download_dir, reveal_in_explorer
 from playback import Playback
 from plugin_manager import DEFAULT_REPO_URL, PluginManager, fetch_repo, resolve_repo_candidates, version_tuple
+from poster_cache import PosterCache
 from subtitle_models import SubtitleRuntime, models_ready
 from subtitles import BLOCK_SECONDS, SubtitleSession, export_srt, parse_subtitle_file
 
@@ -53,22 +54,32 @@ def load_data(path):
 
 
 class ResultsModel(QAbstractListModel):
-    FilmKey, FilmTitle, FilmYear, FilmKind, ProviderCount, FilmCode = range(Qt.ItemDataRole.UserRole + 1, Qt.ItemDataRole.UserRole + 7)
+    FilmKey, FilmTitle, FilmYear, FilmKind, ProviderCount, FilmCode, FilmPoster = range(
+        Qt.ItemDataRole.UserRole + 1, Qt.ItemDataRole.UserRole + 8,
+    )
 
-    def __init__(self, parent):
+    def __init__(self, parent, poster_resolver=None):
         super().__init__(parent)
         self.rows = []
         self.ordering = []
         self.groups = {}
         self.query = ''
         self.code = ''
+        self._poster_resolver = poster_resolver
 
     def roleNames(self):
         return {self.FilmKey: b'filmKey', self.FilmTitle: b'filmTitle', self.FilmYear: b'filmYear',
-                self.FilmKind: b'filmKind', self.ProviderCount: b'providerCount', self.FilmCode: b'filmCode'}
+                self.FilmKind: b'filmKind', self.ProviderCount: b'providerCount', self.FilmCode: b'filmCode',
+                self.FilmPoster: b'filmPoster'}
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
+
+    def _group_poster_source(self, group):
+        for item in group:
+            if item.poster:
+                return item.poster, item.page_url or item.source.url
+        return '', ''
 
     def data(self, index, role):
         if not index.isValid() or not 0 <= index.row() < len(self.rows):
@@ -76,8 +87,20 @@ class ResultsModel(QAbstractListModel):
         key = self.rows[index.row()]
         group = self.groups[key]
         first = group[0]
+        if role == self.FilmPoster:
+            poster_url, referer = self._group_poster_source(group)
+            if not poster_url:
+                return ''
+            return self._poster_resolver(poster_url, referer) if self._poster_resolver else poster_url
         return {self.FilmKey: key, self.FilmTitle: first.title, self.FilmYear: first.year,
                 self.FilmKind: first.category, self.ProviderCount: len(group), self.FilmCode: first.code}.get(role)
+
+    def notify_poster_ready(self, raw_url):
+        for i, key in enumerate(self.rows):
+            group = self.groups.get(key, ())
+            if any(item.poster == raw_url for item in group):
+                idx = self.index(i, 0)
+                self.dataChanged.emit(idx, idx, [self.FilmPoster])
 
     def reset(self, query, code):
         self.beginResetModel()
@@ -94,9 +117,13 @@ class ResultsModel(QAbstractListModel):
         if key in self.groups:
             group = self.groups[key]
             if not any(item.source.url == film.source.url and item.id == film.id for item in group):
+                had_poster = any(item.poster for item in group)
                 group.append(film)
                 row = self.index(self.rows.index(key), 0)
-                self.dataChanged.emit(row, row, [self.ProviderCount])
+                roles = [self.ProviderCount]
+                if not had_poster and film.poster:
+                    roles.append(self.FilmPoster)
+                self.dataChanged.emit(row, row, roles)
         else:
             order = (name != self.query, name, film.year)
             row = bisect_left(self.ordering, order)
@@ -219,7 +246,12 @@ class Library(QObject):
         self._health_failed_urls = set()
         self.stop_health = Event()
         self._telemetry = {'busy': False, 'done': 0, 'total': 0, 'errors': 0, 'searched': False, 'code': '', 'failures': {}}
-        self._results = ResultsModel(self)
+        self.mailbox = SimpleQueue()
+        self.poster_cache = PosterCache(
+            settings_path.parent / 'poster-cache',
+            lambda raw_url, local_uri: self.mailbox.put(('poster', (raw_url, local_uri))),
+        )
+        self._results = ResultsModel(self, self.poster_cache.resolve)
         self.search_id = 0
         self.stop_search = Event()
         self.detail_id = 0
@@ -232,7 +264,6 @@ class Library(QObject):
         self.lines = ()
         self.detail_status = ''
         self.detail_pending = False
-        self.mailbox = SimpleQueue()
         self.provider = frame_provider
         self._frame_url = ''
         self.frame_sequence = 0
@@ -405,10 +436,13 @@ class Library(QObject):
         group = self._results.groups.get(self.selected_key, [])
         episodes = self.lines[self.line_index][1] if self.line_index >= 0 else ()
         film = self.film
+        raw_poster = (film.poster if film and film.poster else next((item.poster for item in group if item.poster), ''))
+        poster_ref = (film.page_url or film.source.url) if film else ''
+        poster_uri = self.poster_cache.resolve(raw_poster, poster_ref) if raw_poster else ''
         return {'key': self.selected_key, 'title': film.title if film else '',
                 'code': film.code if film else '', 'year': film.year if film else '',
                 'category': film.category if film else '', 'note': film.note if film else '',
-                'description': film.description if film else '',
+                'description': film.description if film else '', 'poster': poster_uri,
                 'meta': '  ·  '.join(value for value in (film.code, film.year, film.category, film.note) if value) if film else '',
                 'providers': [item.source.name for item in group], 'sourceIndex': self.source_index,
                 'lines': [name for name, _ in self.lines], 'lineIndex': self.line_index,
@@ -1656,6 +1690,12 @@ class Library(QObject):
                     self.notice.emit(f'下载完成 · {payload["title"]}')
                 elif event == 'error' and payload:
                     self.notice.emit(f'下载失败 · {payload["title"]}')
+            elif kind == 'poster':
+                raw_url, _ = value
+                self._results.notify_poster_ready(raw_url)
+                group = self._results.groups.get(self.selected_key, ())
+                if (self.film and self.film.poster == raw_url) or any(item.poster == raw_url for item in group):
+                    self.selectionChanged.emit()
         player = self.player
         if player:
             while True:
@@ -1738,6 +1778,7 @@ class Library(QObject):
         self.stop_search.set()
         self.stop_detail.set()
         self.stop_health.set()
+        self.poster_cache.shutdown()
         self.downloader.stop_all()
         self.reset_subtitles()
         if self.player:

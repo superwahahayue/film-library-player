@@ -431,13 +431,14 @@ ApplicationWindow {
                                 required property string filmKind
                                 required property string filmCode
                                 required property int providerCount
+                                required property string filmPoster
                                 readonly property bool selected: library.selection.key === filmKey
                                 width: ListView.view.width - 8
-                                implicitHeight: 54
+                                implicitHeight: filmPoster.length > 0 ? 68 : 54
                                 leftPadding: 12
                                 rightPadding: 10
-                                topPadding: 8
-                                bottomPadding: 8
+                                topPadding: 7
+                                bottomPadding: 7
                                 hoverEnabled: true
                                 Accessible.name: filmTitle + "，" + providerCount + " 个片源"
                                 HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -451,7 +452,7 @@ ApplicationWindow {
                                         anchors.left: parent.left
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 3
-                                        height: resultRow.selected ? 22 : 0
+                                        height: resultRow.selected ? 24 : 0
                                         radius: 1.5
                                         color: Theme.accent
                                         Behavior on height { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
@@ -459,7 +460,42 @@ ApplicationWindow {
                                 }
                                 onClicked: library.selectFilm(filmKey)
                                 contentItem: RowLayout {
-                                    spacing: 8
+                                    spacing: 10
+                                    Item {
+                                        id: rowPosterBox
+                                        visible: resultRow.filmPoster.length > 0
+                                        Layout.preferredWidth: 40
+                                        Layout.preferredHeight: 54
+                                        Image {
+                                            anchors.fill: parent
+                                            source: resultRow.filmPoster
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            smooth: true
+                                            mipmap: true
+                                            opacity: status === Image.Ready ? 1 : 0
+                                            Behavior on opacity { NumberAnimation { duration: Theme.reveal } }
+                                            layer.enabled: true
+                                            layer.smooth: true
+                                            layer.effect: MultiEffect {
+                                                maskEnabled: true
+                                                maskSource: rowPosterMask
+                                            }
+                                        }
+                                        Item {
+                                            id: rowPosterMask
+                                            anchors.fill: parent
+                                            layer.enabled: true
+                                            visible: false
+                                            Rectangle { anchors.fill: parent; radius: 7; color: "#ffffff"; antialiasing: true }
+                                        }
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: 7
+                                            color: "transparent"
+                                            border.color: Theme.lineStrong
+                                        }
+                                    }
                                     ColumnLayout {
                                         spacing: 3; Layout.fillWidth: true
                                         Text {
@@ -912,52 +948,96 @@ ApplicationWindow {
                             anchors.margins: 24
                             spacing: 14
 
-                            ColumnLayout {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 8
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: library.selection.title
-                                    color: Theme.text
-                                    font.family: Theme.family; font.pixelSize: 22; font.weight: Font.DemiBold
-                                    wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-                                    textFormat: Text.PlainText
-                                }
-                                Flow {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    Rectangle {
-                                        visible: (library.selection.code || "").length > 0
-                                        height: 22; width: codeChip.implicitWidth + 14; radius: 11
-                                        color: Theme.accentSoft; border.color: Theme.lineAccent
-                                        Text {
-                                            id: codeChip; anchors.centerIn: parent
-                                            text: library.selection.code || ""
-                                            color: Theme.accent; font.family: Theme.monoFamily; font.pixelSize: 11; font.weight: Font.DemiBold
+                                spacing: 18
+
+                                Item {
+                                    id: detailPosterBox
+                                    objectName: "detailPosterBox"
+                                    visible: (library.selection.poster || "").length > 0
+                                    Layout.preferredWidth: 104
+                                    Layout.preferredHeight: 144
+                                    Layout.alignment: Qt.AlignTop
+                                    Image {
+                                        anchors.fill: parent
+                                        source: library.selection.poster || ""
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                        smooth: true
+                                        mipmap: true
+                                        opacity: status === Image.Ready ? 1 : 0
+                                        Behavior on opacity { NumberAnimation { duration: Theme.reveal } }
+                                        layer.enabled: true
+                                        layer.smooth: true
+                                        layer.effect: MultiEffect {
+                                            maskEnabled: true
+                                            maskSource: detailPosterMask
                                         }
                                     }
-                                    Repeater {
-                                        model: [library.selection.year, library.selection.category, library.selection.note].filter(Boolean)
-                                        delegate: Rectangle {
-                                            required property string modelData
-                                            height: 22; width: metaChip.implicitWidth + 14; radius: 11
-                                            color: Theme.elevated
+                                    Item {
+                                        id: detailPosterMask
+                                        anchors.fill: parent
+                                        layer.enabled: true
+                                        visible: false
+                                        Rectangle { anchors.fill: parent; radius: Theme.radiusSm; color: "#ffffff"; antialiasing: true }
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: Theme.radiusSm
+                                        color: "transparent"
+                                        border.color: Theme.lineStrong
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignTop
+                                    spacing: 8
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: library.selection.title
+                                        color: Theme.text
+                                        font.family: Theme.family; font.pixelSize: 22; font.weight: Font.DemiBold
+                                        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Rectangle {
+                                            visible: (library.selection.code || "").length > 0
+                                            height: 22; width: codeChip.implicitWidth + 14; radius: 11
+                                            color: Theme.accentSoft; border.color: Theme.lineAccent
                                             Text {
-                                                id: metaChip; anchors.centerIn: parent
-                                                text: modelData; color: Theme.muted; font.family: Theme.family; font.pixelSize: 11
-                                                textFormat: Text.PlainText
+                                                id: codeChip; anchors.centerIn: parent
+                                                text: library.selection.code || ""
+                                                color: Theme.accent; font.family: Theme.monoFamily; font.pixelSize: 11; font.weight: Font.DemiBold
+                                            }
+                                        }
+                                        Repeater {
+                                            model: [library.selection.year, library.selection.category, library.selection.note].filter(Boolean)
+                                            delegate: Rectangle {
+                                                required property string modelData
+                                                height: 22; width: metaChip.implicitWidth + 14; radius: 11
+                                                color: Theme.elevated
+                                                Text {
+                                                    id: metaChip; anchors.centerIn: parent
+                                                    text: modelData; color: Theme.muted; font.family: Theme.family; font.pixelSize: 11
+                                                    textFormat: Text.PlainText
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: (library.selection.description || "").length > 0
-                                    text: library.selection.description || ""
-                                    color: Theme.muted
-                                    font.family: Theme.family; font.pixelSize: 12; lineHeight: 1.5
-                                    wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight
-                                    textFormat: Text.PlainText
+                                    Text {
+                                        Layout.fillWidth: true
+                                        visible: (library.selection.description || "").length > 0
+                                        text: library.selection.description || ""
+                                        color: Theme.muted
+                                        font.family: Theme.family; font.pixelSize: 12; lineHeight: 1.5
+                                        wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight
+                                        textFormat: Text.PlainText
+                                    }
                                 }
                             }
 

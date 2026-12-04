@@ -116,35 +116,35 @@
     {
       "id": "donghuastream",
       "name": "Donghuastream",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "category": "国漫动画",
       "scope": "title",
       "kind": "py_plugin",
       "description": "Phisher Repo 国漫动画源，自动解析 OK.ru 1080p / 720p 直链。",
       "url": "donghuastream.py",
-      "sha256": "55e0012eec96dc4f3ababc648c23b281c7c956b2125631a302c26a249e95d973"
+      "sha256": "bbf1cae694e2db24e82d0d01bd0a1847dc8235781c87c88874002e3b34f20f48"
     },
     {
       "id": "animekhor",
       "name": "Animekhor",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "category": "国漫动画",
       "scope": "title",
       "kind": "py_plugin",
       "description": "Phisher Repo 国漫番剧源，自动解析 OK.ru 1080p / 720p 直链。",
       "url": "animekhor.py",
-      "sha256": "42068c0e296aef32f3d905f1854fd6558d81906fe02dbfcc76ff6231aaa1b276"
+      "sha256": "12b3dbbce35c040d759467a957e936170329751344ec114dc3f207e8f401a67e"
     },
     {
       "id": "animexin",
       "name": "Animexin",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "category": "国漫动画",
       "scope": "title",
       "kind": "py_plugin",
       "description": "Phisher Repo 国漫与动画电影源，自动解析 OK.ru 1080p / 720p 直链。",
       "url": "animexin.py",
-      "sha256": "5e331e8d3b7154b28d676fe1002b8d68e69f74c58a3fb5d6ce82ac4ba66aae05"
+      "sha256": "27ad70e176e4742661104a1666250448ee83b66b74959dcdeb38dcd7090706f2"
     }
   ]
 }

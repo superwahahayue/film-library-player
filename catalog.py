@@ -35,6 +35,7 @@ class Film:
     code: str = ''
     page_url: str = ''
     stream_referers: tuple = ()
+    poster: str = ''
 
 
 BUILTIN_WEB_SITES = {site.origin + '/': site for site in SITES}
@@ -190,7 +191,7 @@ def parse_payload(body):
             raise ValueError('接口未返回点播 XML。')
         aliases = {'id': 'vod_id', 'name': 'vod_name', 'year': 'vod_year',
                    'type': 'type_name', 'note': 'vod_remarks', 'des': 'vod_content',
-                   'code': 'vod_code', 'number': 'vod_number'}
+                   'pic': 'vod_pic', 'code': 'vod_code', 'number': 'vod_number'}
         items = []
         for item in root.iter('video'):
             values = {field: item.findtext(tag, '') for tag, field in aliases.items()}
@@ -354,10 +355,11 @@ def parse_lines(item):
 
 def make_film(source, item):
     code = normalize_code(item.get('vod_code')) or normalize_code(item.get('vod_number'))
+    poster = http_url(item.get('vod_pic') or item.get('pic') or '')
     return Film(source, str(item.get('vod_id') or ''), str(item.get('vod_name') or '').strip(),
                 str(item.get('vod_year') or '').strip(), str(item.get('type_name') or '').strip(),
                 str(item.get('vod_remarks') or '').strip(), str(item.get('vod_content') or item.get('vod_blurb') or ''),
-                parse_lines(item), code)
+                parse_lines(item), code, poster=poster)
 
 
 def make_json_film(source, item):
@@ -380,8 +382,9 @@ def make_json_film(source, item):
     if not lines and address:
         lines.append(('默认线路', (('正片', address),)))
     code = normalize_code(field('code')) or normalize_code(field('number'))
+    poster = http_url(field('poster') or field('cover') or field('thumb') or field('pic') or field('image'))
     return Film(source, field('id'), field('title') or code, field('year'), field('category'),
-                field('note'), field('description'), tuple(lines), code)
+                field('note'), field('description'), tuple(lines), code, poster=poster)
 
 
 def object_list(value):
@@ -453,16 +456,17 @@ class WebProvider:
                 (urlsplit(endpoint).hostname or '').removeprefix('www.'),
                 (urlsplit(site.origin).hostname or '').removeprefix('www.'),
             }
-            for title, href in site.results(body):
+            for title, href, raw_poster in site.results_with_posters(body):
                 url = http_url(urljoin(endpoint, href)) if href else ''
                 host = (urlsplit(url).hostname or '').removeprefix('www.') if url else ''
                 if not url or url in seen or host not in allowed_hosts:
                     continue
                 seen.add(url)
+                poster = http_url(urljoin(endpoint, raw_poster)) if raw_poster else ''
                 slug = unquote(urlsplit(url).path).rstrip('/').rsplit('/', 1)[-1]
                 codes = tuple(dict.fromkeys((*title_codes(title), *title_codes(slug))))
                 films.append(Film(source, url, title, '', site.category, '站内播放', '', (),
-                                  codes[0] if len(codes) == 1 else '', url))
+                                  codes[0] if len(codes) == 1 else '', url, poster=poster))
             new_results = bool(films)
             return films
 
@@ -577,5 +581,6 @@ def details(film, *, refresh=False, stopped=None):
             if updated.id == film.id and updated.lines and (not film.code or not updated.code or updated.code == film.code):
                 return Film(film.source, film.id, updated.title or film.title, updated.year or film.year,
                             updated.category or film.category, updated.note or film.note,
-                            updated.description or film.description, updated.lines, updated.code or film.code)
+                            updated.description or film.description, updated.lines, updated.code or film.code,
+                            film.page_url, film.stream_referers, updated.poster or film.poster)
     raise ValueError('这个源返回了片目，但详情没有可用的播放地址。')

@@ -85,6 +85,10 @@ class SearchSite:
         )
 
     def results(self, body):
+        for title, href, _ in self.results_with_posters(body):
+            yield title, href
+
+    def results_with_posters(self, body):
         if self.json_items:
             try:
                 response = json.loads(body)
@@ -98,8 +102,18 @@ class SearchSite:
                     continue
                 title = str(item.get('title') or '').strip()
                 href = str(item.get('url') or '').strip()
+                poster = ''
+                thumb = item.get('default_thumb')
+                if isinstance(thumb, dict):
+                    poster = str(thumb.get('src') or '').strip()
+                if not poster:
+                    for key in ('poster', 'thumb', 'cover', 'image', 'pic'):
+                        val = item.get(key)
+                        if isinstance(val, str) and val.strip():
+                            poster = val.strip()
+                            break
                 if title and href:
-                    yield title, href
+                    yield title, href, poster
             return
 
         if self.ajax:
@@ -118,7 +132,7 @@ class SearchSite:
             if not link:
                 continue
             label = card.select_one(self.title) if self.title else None
-            image = link.find('img')
+            image = link.find('img') or card.find('img')
             attr_title = str(link.get(self.title_attr) or '') if self.title_attr else ''
             title = (
                 (image.get('alt') if image and self.name in ('JavGuru', 'Javtiful') else '')
@@ -127,8 +141,15 @@ class SearchSite:
                 or (label.get_text(' ', strip=True) if label else '')
                 or link.get('title') or link.get_text(' ', strip=True)
             ).removeprefix('Thumbnail for ').strip()
+            poster = ''
+            if image:
+                for attr in ('data-src', 'data-original', 'data-lazy-src', 'data-thumb', 'data-poster', 'src'):
+                    raw = str(image.get(attr) or '').strip()
+                    if raw and not raw.startswith('data:') and not raw.endswith(('blank.gif', 'spacer.gif')):
+                        poster = raw
+                        break
             if title:
-                yield title, link['href']
+                yield title, link['href'], poster
 
 
 LEGACY_WEB_ORIGINS = (

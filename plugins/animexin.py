@@ -100,12 +100,16 @@ def search(query, code, sdk, stopped=None):
             continue
         title_el = card.select_one('.tt, h2, h3')
         title = str(link.get('title') or (title_el.get_text(' ', strip=True) if title_el else '') or link.get_text(' ', strip=True)).strip()
+        img = card.select_one('img')
+        raw_poster = str(img.get('data-src') or img.get('data-lazy-src') or img.get('src') or '').strip() if img else ''
+        poster = sdk.web_url(base, raw_poster) if raw_poster and not raw_poster.startswith('data:') else ''
         if title:
             seen.add(href)
             results.append({
                 'id': href,
                 'title': title,
                 'page_url': href,
+                'poster': poster,
                 'category': '国漫动画',
                 'note': 'Phisher 适配',
             })
