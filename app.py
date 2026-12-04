@@ -24,7 +24,7 @@ from catalog import (
     normalize_code, probe_source, search, title_key,
 )
 from playback import Playback
-from plugin_manager import DEFAULT_REPO_URL, PluginManager, fetch_repo, version_tuple
+from plugin_manager import DEFAULT_REPO_URL, PluginManager, fetch_repo, resolve_repo_candidates, version_tuple
 from subtitle_models import SubtitleRuntime, models_ready
 from subtitles import BLOCK_SECONDS, SubtitleSession
 
@@ -526,23 +526,28 @@ class Library(QObject):
     def addRepo(self, value):
         if self._plugin_busy:
             return
-        url = http_url(value)
-        if not url:
-            self.show_plugin_feedback('请输入有效的 HTTP 或 HTTPS 仓库清单地址（repo.json）。')
+        candidates = resolve_repo_candidates(value)
+        if not candidates:
+            self.show_plugin_feedback('请输入仓库短代码（如 official、cxxx）、GitHub 仓库（作者/仓库名）或 repo.json 链接。')
             return
-        if url in self._repo_urls:
-            self.show_plugin_feedback('该插件仓库已存在，正在刷新…')
-            self.refreshRepos()
-            return
+        for candidate in candidates:
+            if candidate in self._repo_urls:
+                self.show_plugin_feedback('该插件仓库已存在，正在同步最新插件…')
+                self.refreshRepos()
+                return
         self._plugin_busy = True
-        self.show_plugin_feedback('正在验证并拉取插件仓库…')
+        self.show_plugin_feedback('正在解析并拉取插件仓库…')
 
         def worker():
-            try:
-                repo = fetch_repo(url)
-                self.mailbox.put(('repo_added', (url, repo, '')))
-            except ValueError as error:
-                self.mailbox.put(('repo_added', (url, None, str(error))))
+            last_error = '无法读取该插件仓库。'
+            for candidate in candidates:
+                try:
+                    repo = fetch_repo(candidate)
+                    self.mailbox.put(('repo_added', (candidate, repo, '')))
+                    return
+                except ValueError as error:
+                    last_error = str(error)
+            self.mailbox.put(('repo_added', (candidates[0], None, last_error)))
 
         Thread(target=worker, daemon=True).start()
 

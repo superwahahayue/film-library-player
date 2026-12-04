@@ -402,7 +402,7 @@ Popup {
                             color: Theme.text
                             selectionColor: Theme.selected
                             selectedTextColor: Theme.text
-                            placeholderText: "输入插件仓库地址（repo.json 链接）…"
+                            placeholderText: "输入短代码（official / cxxx）、owner/repo 或链接…"
                             placeholderTextColor: Theme.subdued
                             selectByMouse: true
                             leftPadding: 14
@@ -425,7 +425,7 @@ Popup {
                             objectName: "addRepoButton"
                             touch: 36
                             text: "添加仓库"
-                            enabled: !library.pluginBusy && /^https?:\/\/\S+$/i.test(repoUrlField.text.trim())
+                            enabled: !library.pluginBusy && repoUrlField.text.trim().length > 0
                             onClicked: {
                                 library.addRepo(repoUrlField.text)
                                 repoUrlField.clear()

@@ -6,7 +6,9 @@ import unittest
 from unittest.mock import patch
 
 import catalog
-from plugin_manager import DEFAULT_REPO_URL, PluginManager, RepoPluginEntry, parse_repo, version_tuple
+from plugin_manager import (
+    DEFAULT_REPO_URL, PluginManager, RepoPluginEntry, parse_repo, resolve_repo_candidates, version_tuple,
+)
 
 
 class PluginRepositoryTests(unittest.TestCase):
@@ -29,6 +31,18 @@ class PluginRepositoryTests(unittest.TestCase):
     def test_version_tuple_comparison(self):
         self.assertGreater(version_tuple('1.10.0'), version_tuple('1.2.9'))
         self.assertEqual(version_tuple('v1.0.0'), (1, 0, 0))
+
+    def test_resolve_repo_candidates_supports_shortcodes_and_github_shorthand(self):
+        self.assertEqual(resolve_repo_candidates('cxxx'), (DEFAULT_REPO_URL,))
+        self.assertEqual(resolve_repo_candidates('官方'), (DEFAULT_REPO_URL,))
+        self.assertEqual(
+            resolve_repo_candidates('alice/my-plugins'),
+            (
+                'https://raw.githubusercontent.com/alice/my-plugins/main/plugins/repo.json',
+                'https://raw.githubusercontent.com/alice/my-plugins/main/repo.json',
+            ),
+        )
+        self.assertEqual(resolve_repo_candidates('not valid with spaces'), ())
 
     def test_install_update_resolve_and_uninstall_json_rule_plugin(self):
         with TemporaryDirectory(dir=Path.cwd()) as tmp:

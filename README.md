@@ -32,7 +32,7 @@
 客户端内置类似 CloudStream 的插件仓库管理机制，无需重新打包 EXE 即可添加新片源或修复站点改版：
 
 - **浏览与更新**：打开顶栏「片源管理」→ 切换到「插件仓库」页签，可浏览官方或自定义仓库的插件列表，支持按名称/分类筛选、一键安装、单个更新、全部更新和卸载。
-- **添加第三方仓库**：粘贴任意托管 `repo.json` 的 HTTP(S) 链接并点击「添加仓库」（支持 GitHub Raw 链接）。已安装插件保存在 `%LOCALAPPDATA%\FilmLibrary\plugins\`，并支持 SHA-256 校验。
+- **添加第三方仓库**：支持直接输入仓库短代码（如 `official`、`官方`、`cxxx`、`jav`）、GitHub 仓库简写（如 `作者/仓库名` 或 `作者/仓库名@分支`）或任意托管 `repo.json` 的 HTTP(S) 链接并点击「添加仓库」。已安装插件保存在 `%LOCALAPPDATA%\FilmLibrary\plugins\`，并支持 SHA-256 校验。
 - **两种插件形态**：
   1. **JSON 规则插件（`json_plugin`，推荐）**：纯配置声明 `origin`、`search_path`、`cards`/`link`/`title`/`json_items` 及可选 `regex_streams` 播放流正则，参考 [plugins/repo.json](plugins/repo.json) 和 `plugins/*.json`。
   2. **Python 脚本插件（`py_plugin`）**：暴露 `search(query, code, sdk, stopped=None)` 与 `resolve(page_url, sdk, stopped=None)`，可直接调用 [plugin_sdk.py](plugin_sdk.py) 提供的请求器、解压器与 HLS 转发能力，适合从开源 CloudStream Kotlin Provider 迁移复杂站点。

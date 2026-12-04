@@ -19,8 +19,39 @@ from web_playback import USER_AGENT
 
 
 DEFAULT_REPO_URL = 'https://raw.githubusercontent.com/superwahahayue/film-library-player/main/plugins/repo.json'
+REPO_SHORTCODES = {
+    'official': DEFAULT_REPO_URL,
+    'default': DEFAULT_REPO_URL,
+    '官方': DEFAULT_REPO_URL,
+    'cxxx': DEFAULT_REPO_URL,
+    'jav': DEFAULT_REPO_URL,
+}
+GITHUB_SHORTHAND_RE = re.compile(r'^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)(?:@(?P<branch>[A-Za-z0-9_./-]+))?$')
 PLUGIN_ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,47}$')
 MAX_PLUGIN_BYTES = 1_000_000
+
+
+def resolve_repo_candidates(value):
+    text = str(value or '').strip()
+    if not text:
+        return ()
+    lowered = text.lower()
+    if lowered in REPO_SHORTCODES:
+        return (REPO_SHORTCODES[lowered],)
+    if text in REPO_SHORTCODES:
+        return (REPO_SHORTCODES[text],)
+    match = GITHUB_SHORTHAND_RE.fullmatch(text)
+    if match:
+        owner, repo = match['owner'], match['repo']
+        branch = match['branch'] or 'main'
+        return (
+            f'https://raw.githubusercontent.com/{owner}/{repo}/{branch}/plugins/repo.json',
+            f'https://raw.githubusercontent.com/{owner}/{repo}/{branch}/repo.json',
+        )
+    parts = urlsplit(text)
+    if parts.scheme in ('https', 'http') and parts.hostname and not any(c.isspace() for c in text):
+        return (text,)
+    return ()
 
 
 @dataclass(frozen=True)
