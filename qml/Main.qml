@@ -213,8 +213,10 @@ ApplicationWindow {
                 anchors.rightMargin: 0
                 spacing: 8
                 Image {
-                    Layout.preferredWidth: 32; Layout.preferredHeight: 32
+                    Layout.preferredWidth: 26; Layout.preferredHeight: 26
                     source: library.logoUrl
+                    sourceSize.width: 64
+                    sourceSize.height: 64
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
