@@ -23,6 +23,7 @@ from catalog import (
     fetch_manifest, find_web_url_by_plugin_id, http_url, import_sources, is_direct_media,
     normalize_code, probe_source, search, title_key,
 )
+from downloader import DownloadManager, default_download_dir, reveal_in_explorer
 from playback import Playback
 from plugin_manager import DEFAULT_REPO_URL, PluginManager, fetch_repo, resolve_repo_candidates, version_tuple
 from subtitle_models import SubtitleRuntime, models_ready
@@ -165,6 +166,7 @@ class Library(QObject):
     subtitlesChanged = Signal()
     pluginsChanged = Signal()
     recentChanged = Signal()
+    downloadsChanged = Signal()
     notice = Signal(str)
 
     def __init__(self, frame_provider, settings_path=DATA):
@@ -260,6 +262,15 @@ class Library(QObject):
         self.subtitle_error = False
         self.subtitle_busy = False
         self.subtitle_covered = False
+        dl_settings = self.store.get('downloads')
+        dl_settings = dl_settings if isinstance(dl_settings, dict) else {}
+        self.download_custom_dir = str(dl_settings.get('dir') or '').strip()
+        effective_dl_dir = Path(self.download_custom_dir) if self.download_custom_dir else default_download_dir()
+        self.downloader = DownloadManager(
+            effective_dl_dir,
+            lambda event, payload: self.mailbox.put(('download', (event, payload))),
+        )
+        self.downloader.load_completed(dl_settings.get('completed'))
         self.window = None
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -412,9 +423,29 @@ class Library(QObject):
 
     @Property('QVariantMap', notify=mediaChanged)
     def media(self):
+        can_download = bool(self.playing and not self.playing.get('local') and http_url(self.playing.get('address', '')))
         return {'title': self.playing['title'] if self.playing else '', 'state': self.state,
                 'duration': self.duration, 'message': self.playback_message,
-                'recovering': self.recovery is not None, 'rate': self._rate}
+                'recovering': self.recovery is not None, 'rate': self._rate,
+                'canDownload': can_download}
+
+    @Property('QVariantList', notify=downloadsChanged)
+    def downloads(self):
+        return self.downloader.snapshot()
+
+    @Property(int, notify=downloadsChanged)
+    def activeDownloadCount(self):
+        return self.downloader.active_count()
+
+    @Property('QVariantMap', notify=downloadsChanged)
+    def downloadConfig(self):
+        root = self.downloader.target_dir
+        browse = root if root.is_dir() else root.parent
+        return {
+            'dir': str(root),
+            'dirUrl': QUrl.fromLocalFile(str(browse)).toString(),
+            'custom': bool(self.download_custom_dir),
+        }
 
     @Property('QVariantMap', notify=subtitlesChanged)
     def subtitles(self):
@@ -888,6 +919,123 @@ class Library(QObject):
         line = film.lines[route.line_index][0]
         identity = '|'.join((film.source.url, film.id or film.title, line, str(route.episode_index), episode))
         self.start_playback(url, f'{film.title} · {episode}', identity=identity, route=route, recovery=recovery)
+
+    @Slot()
+    def downloadSelection(self):
+        if not (self.film and 0 <= self.line_index < len(self.lines)):
+            return
+        episodes = self.lines[self.line_index][1]
+        if not (0 <= self.episode_index < len(episodes)):
+            return
+        ep_label, url = episodes[self.episode_index]
+        clean_url = http_url(url)
+        if not clean_url:
+            self.notice.emit('当前剧集没有可下载的 HTTP(S) 播放地址。')
+            return
+        referer = dict(self.film.stream_referers).get(url, '') or self.film.page_url or ''
+        title = self.film.title if len(episodes) <= 1 else f'{self.film.title} - {ep_label}'
+        _, added = self.downloader.enqueue(title, clean_url, referer)
+        self.notice.emit(f'已加入下载队列 · {title}' if added else f'该视频已在下载队列中 · {title}')
+
+    @Slot()
+    def downloadPlaying(self):
+        if not self.playing or self.playing.get('local'):
+            self.notice.emit('本地视频无需下载。')
+            return
+        clean_url = http_url(self.playing.get('address', ''))
+        if not clean_url:
+            self.notice.emit('当前播放地址不支持下载。')
+            return
+        title = self.playing.get('title') or '未命名视频'
+        referer = str(self.playing.get('referer') or '')
+        _, added = self.downloader.enqueue(title, clean_url, referer)
+        self.notice.emit(f'已加入下载队列 · {title}' if added else f'该视频已在下载队列中 · {title}')
+
+    @Slot(str, str, result=bool)
+    def downloadUrl(self, value, title=''):
+        clean_url = http_url(value)
+        if not clean_url:
+            self.notice.emit('请输入有效的 HTTP 或 HTTPS 视频地址。')
+            return False
+        name = str(title or '').strip() or Path(clean_url.split('?', 1)[0]).stem or '下载视频'
+        _, added = self.downloader.enqueue(name, clean_url)
+        self.notice.emit(f'已加入下载队列 · {name}' if added else f'该链接已在下载队列中 · {name}')
+        return True
+
+    @Slot(str)
+    def cancelDownload(self, item_id):
+        if self.downloader.cancel(item_id):
+            self.notice.emit('已取消下载任务。')
+
+    @Slot(str)
+    def retryDownload(self, item_id):
+        if self.downloader.retry(item_id):
+            self.notice.emit('已重新加入下载队列。')
+
+    @Slot(str)
+    def removeDownload(self, item_id):
+        if self.downloader.remove(item_id):
+            self.save()
+
+    @Slot()
+    def clearFinishedDownloads(self):
+        self.downloader.clear_finished()
+        self.save()
+
+    @Slot(str, result=bool)
+    def setDownloadDir(self, value):
+        raw = str(value or '').strip()
+        if raw.startswith('file:'):
+            raw = QUrl(raw).toLocalFile().strip()
+        if not raw:
+            self.notice.emit('下载目录路径不能为空。')
+            return False
+        try:
+            target = Path(raw).expanduser()
+            if target.exists() and not target.is_dir():
+                self.notice.emit('请选择文件夹路径，而不是单个文件。')
+                return False
+            target = target.resolve() if target.exists() else target
+        except OSError:
+            self.notice.emit('下载目录路径无效。')
+            return False
+        self.download_custom_dir = str(target)
+        self.downloader.set_target_dir(target)
+        self.save()
+        self.downloadsChanged.emit()
+        self.notice.emit(f'下载目录已设为：{target}')
+        return True
+
+    @Slot()
+    def resetDownloadDir(self):
+        self.download_custom_dir = ''
+        target = default_download_dir()
+        self.downloader.set_target_dir(target)
+        self.save()
+        self.downloadsChanged.emit()
+        self.notice.emit(f'已恢复默认下载目录：{target}')
+
+    @Slot()
+    def openDownloadDir(self):
+        root = self.downloader.target_dir
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(root)))
+        except OSError:
+            self.notice.emit(f'无法创建或打开目录：{root}')
+
+    @Slot(str)
+    def revealDownloadedFile(self, path):
+        if not path or not reveal_in_explorer(path):
+            self.openDownloadDir()
+
+    @Slot(str)
+    def playDownloadedFile(self, path):
+        target = Path(str(path or ''))
+        if not target.is_file():
+            self.notice.emit('文件已不存在或已移动。')
+            return
+        self.start_playback(str(target), target.stem, local=True)
 
     @Slot(QUrl)
     def openFile(self, url):
@@ -1475,6 +1623,14 @@ class Library(QObject):
                     self.show_plugin_feedback(f'已更新 {len(updated)} 个插件，失败 {len(failures)} 个。')
                 else:
                     self.show_plugin_feedback(f'已成功更新 {len(updated)} 个插件。')
+            elif kind == 'download':
+                event, payload = value
+                self.downloadsChanged.emit()
+                if event == 'done' and payload:
+                    self.save()
+                    self.notice.emit(f'下载完成 · {payload["title"]}')
+                elif event == 'error' and payload:
+                    self.notice.emit(f'下载失败 · {payload["title"]}')
         player = self.player
         if player:
             while True:
@@ -1535,6 +1691,10 @@ class Library(QObject):
                               'language': self.subtitle_language,
                               'models_dir': self.subtitle_models_custom_dir,
                           },
+                          downloads={
+                              'dir': self.download_custom_dir,
+                              'completed': self.downloader.completed_records(),
+                          },
                           plugin_repos=list(self._repo_urls))
         temporary = None
         try:
@@ -1553,6 +1713,7 @@ class Library(QObject):
         self.stop_search.set()
         self.stop_detail.set()
         self.stop_health.set()
+        self.downloader.stop_all()
         self.reset_subtitles()
         if self.player:
             self.remember()

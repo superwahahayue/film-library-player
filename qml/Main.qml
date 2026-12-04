@@ -93,44 +93,44 @@ ApplicationWindow {
         function onMediaChanged() { window.wakeHud() }
     }
 
-    Shortcut { sequence: "Ctrl+K"; enabled: !window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened; onActivated: searchField.forceActiveFocus() }
+    Shortcut { sequence: "Ctrl+K"; enabled: !window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened; onActivated: searchField.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+O"; onActivated: fileDialog.open() }
     Shortcut { sequence: "Ctrl+L"; onActivated: linkDialog.open() }
     Shortcut { sequence: "F11"; onActivated: window.toggleTheater() }
-    Shortcut { sequence: "Esc"; enabled: window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened; onActivated: window.toggleTheater() }
+    Shortcut { sequence: "Esc"; enabled: window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened; onActivated: window.toggleTheater() }
     Shortcut {
         sequence: "Space"
-        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
                  && ["playing", "paused", "ended"].includes(library.media.state)
         onActivated: library.togglePause()
     }
     Shortcut {
         sequence: "Left"
-        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
                  && ["playing", "paused"].includes(library.media.state)
         onActivated: { library.seekBy(-10); window.wakeHud() }
     }
     Shortcut {
         sequence: "Right"
-        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
                  && ["playing", "paused"].includes(library.media.state)
         onActivated: { library.seekBy(10); window.wakeHud() }
     }
     Shortcut {
         sequence: "Up"
-        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
                  && ["playing", "paused"].includes(library.media.state)
         onActivated: { library.setVolume(library.volume + 5); window.wakeHud() }
     }
     Shortcut {
         sequence: "Down"
-        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
                  && ["playing", "paused"].includes(library.media.state)
         onActivated: { library.setVolume(library.volume - 5); window.wakeHud() }
     }
     Shortcut {
         sequence: "M"
-        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
                  && ["playing", "paused"].includes(library.media.state)
         onActivated: {
             if (library.volume) { window.previousVolume = library.volume; library.setVolume(0) }
@@ -153,6 +153,7 @@ ApplicationWindow {
     SourceSheet { id: sourceSheet; parent: Overlay.overlay }
     LinkDialog { id: linkDialog; parent: Overlay.overlay }
     SubtitleDialog { id: subtitleDialog; parent: Overlay.overlay }
+    DownloadDialog { id: downloadDialog; parent: Overlay.overlay }
 
     ColumnLayout {
         anchors.fill: parent
@@ -198,6 +199,16 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 MotionButton { objectName: "manageSources"; touch: 34; text: "片源管理"; iconName: "layers"; appearance: "quiet"; onClicked: sourceSheet.open() }
+                MotionButton {
+                    objectName: "manageDownloads"
+                    touch: 34
+                    text: library.activeDownloadCount > 0 ? "下载 (" + library.activeDownloadCount + ")" : "下载管理"
+                    iconName: "download"
+                    appearance: "quiet"
+                    activeDot: library.activeDownloadCount > 0
+                    hint: "查看下载进度与已保存视频"
+                    onClicked: downloadDialog.open()
+                }
                 MotionButton { touch: 34; text: "打开文件"; iconName: "folder"; hint: "Ctrl+O"; appearance: "quiet"; onClicked: fileDialog.open() }
                 MotionButton { touch: 34; text: "播放链接"; iconName: "link"; hint: "Ctrl+L"; appearance: "quiet"; onClicked: linkDialog.open() }
                 Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 16; Layout.leftMargin: 4; Layout.rightMargin: 4; color: Theme.line }
@@ -846,6 +857,14 @@ ApplicationWindow {
                                     }
                                 }
                                 MotionButton {
+                                    objectName: "downloadPlayingButton"
+                                    touch: 32; iconName: "download"
+                                    hint: "下载当前播放视频到本地"
+                                    appearance: "quiet"
+                                    visible: library.media.canDownload
+                                    onClicked: library.downloadPlaying()
+                                }
+                                MotionButton {
                                     objectName: "subtitleButton"
                                     touch: 32; iconName: "captions"
                                     hint: library.subtitles.active ? "本地中文字幕（已开启）" : "本地中文字幕"
@@ -954,6 +973,14 @@ ApplicationWindow {
                                         text: "播放正片"; iconName: "play"; appearance: "primary"
                                         enabled: library.selection.episodeIndex >= 0
                                         onClicked: library.playSelection()
+                                    }
+                                    MotionButton {
+                                        objectName: "downloadSelectionButton"
+                                        touch: 36
+                                        text: "下载"; iconName: "download"; appearance: "quiet"
+                                        hint: "下载当前选中剧集为本地 MP4"
+                                        enabled: library.selection.episodeIndex >= 0
+                                        onClicked: library.downloadSelection()
                                     }
                                     MotionButton {
                                         objectName: "openSourcePageButton"

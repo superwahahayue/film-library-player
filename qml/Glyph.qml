@@ -53,6 +53,8 @@ Item {
             return "M 5.5 12.2 L 10.2 16.8 L 18.8 7.4"
         case "captions":
             return "M 3.5 6.2 L 20.5 6.2 L 20.5 17.8 L 3.5 17.8 Z M 7 11 L 12 11 M 14.8 11 L 17 11 M 7 14.2 L 9.5 14.2 M 12.2 14.2 L 17 14.2"
+        case "download":
+            return "M 12 4.5 L 12 15.2 M 7.5 11 L 12 15.5 L 16.5 11 M 5 18.8 L 19 18.8"
         default:
             return ""
         }
