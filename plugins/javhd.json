@@ -1,0 +1,19 @@
+{
+  "id": "javhd",
+  "name": "JAVHd",
+  "version": "1.0.0",
+  "category": "番号检索",
+  "scope": "code",
+  "origin": "https://javhd.today",
+  "search_origin": "https://javhd.name",
+  "search_path": "/search/video/?s={query}&page={page}&ajax=1",
+  "cards": "div.video",
+  "link": "a.thumbnail[href], a[href*=\"/video/\"]",
+  "title": ".video-title, h3, h2",
+  "title_attr": "",
+  "pages": 3,
+  "ajax": true,
+  "json_items": "",
+  "zero_based": false,
+  "resolver": "JAVHd"
+}

@@ -27,6 +27,16 @@
 - 使用 NVIDIA 显卡加速需安装支持 CUDA 12 的驱动、CUDA 12 的 cuBLAS 与 cuDNN 9，重启客户端后选择「CUDA（NVIDIA）」即可让转写与翻译两步均运行在 GPU 上。Windows 下会自动查找系统 `PATH`、`CUDA_PATH`、`CUDNN_PATH` 与 EXE 同级 `cuda` 目录。[CUDA 12.x 下载](https://developer.nvidia.com/cuda-toolkit-archive) · [cuDNN 安装指南](https://docs.nvidia.com/deeplearning/cudnn/installation/latest/windows.html) · [faster-whisper 依赖](https://github.com/SYSTRAN/faster-whisper#requirements)
 - 「自动」模式优先启用 CUDA，若运行库缺失或推理报错会自动回退至 CPU；手动指定「CUDA」时失败会明确报错，不会静默降级。
 
+## 插件仓库与热更新
+
+客户端内置类似 CloudStream 的插件仓库管理机制，无需重新打包 EXE 即可添加新片源或修复站点改版：
+
+- **浏览与更新**：打开顶栏「片源管理」→ 切换到「插件仓库」页签，可浏览官方或自定义仓库的插件列表，支持按名称/分类筛选、一键安装、单个更新、全部更新和卸载。
+- **添加第三方仓库**：粘贴任意托管 `repo.json` 的 HTTP(S) 链接并点击「添加仓库」（支持 GitHub Raw 链接）。已安装插件保存在 `%LOCALAPPDATA%\FilmLibrary\plugins\`，并支持 SHA-256 校验。
+- **两种插件形态**：
+  1. **JSON 规则插件（`json_plugin`，推荐）**：纯配置声明 `origin`、`search_path`、`cards`/`link`/`title`/`json_items` 及可选 `regex_streams` 播放流正则，参考 [plugins/repo.json](plugins/repo.json) 和 `plugins/*.json`。
+  2. **Python 脚本插件（`py_plugin`）**：暴露 `search(query, code, sdk, stopped=None)` 与 `resolve(page_url, sdk, stopped=None)`，可直接调用 [plugin_sdk.py](plugin_sdk.py) 提供的请求器、解压器与 HLS 转发能力，适合从开源 CloudStream Kotlin Provider 迁移复杂站点。
+
 ## 内置网页片源
 
 客户端内置 10 个可直接站内解析播放的纯 Python 网页片源适配器（首次运行或升级后自动加入「片源管理」，支持按名称或分类筛选，也可按需停用或移除）：

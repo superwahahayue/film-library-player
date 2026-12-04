@@ -1,0 +1,19 @@
+{
+  "id": "eporner",
+  "name": "Eporner",
+  "version": "1.0.0",
+  "category": "综合视频",
+  "scope": "both",
+  "origin": "https://www.eporner.com",
+  "search_origin": "",
+  "search_path": "/api/v2/video/search/?query={query}&per_page=25&page={page}&format=json",
+  "cards": "",
+  "link": "",
+  "title": "",
+  "title_attr": "",
+  "pages": 2,
+  "ajax": false,
+  "json_items": "videos",
+  "zero_based": false,
+  "resolver": "Eporner"
+}

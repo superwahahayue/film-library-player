@@ -1,11 +1,11 @@
-"""Search page layouts for the built-in web catalog adapters.
+"""Search page layouts for built-in and hot-updatable JSON web catalog plugins.
 
 Reference layouts: https://github.com/phisher98/CXXX
 """
 
 from dataclasses import dataclass
 import json
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -25,6 +25,56 @@ class SearchSite:
     zero_based: bool = False
     scope: str = 'code'
     category: str = '番号检索'
+    plugin_id: str = ''
+    resolver: str = ''
+    title_attr: str = ''
+    regex_streams: tuple = ()
+
+    @classmethod
+    def from_dict(cls, data, *, plugin_id=''):
+        if not isinstance(data, dict):
+            raise ValueError('插件配置文件须为 JSON 对象。')
+        name = str(data.get('name') or '').strip()[:80]
+        origin = str(data.get('origin') or '').strip().rstrip('/')
+        search_path = str(data.get('search_path') or '').strip()
+        parts = urlsplit(origin)
+        if not name or parts.scheme not in ('https', 'http') or not parts.hostname or not search_path:
+            raise ValueError('插件缺少有效的 name、origin 或 search_path。')
+        search_origin = str(data.get('search_origin') or '').strip().rstrip('/')
+        if search_origin:
+            sp = urlsplit(search_origin)
+            if sp.scheme not in ('https', 'http') or not sp.hostname:
+                raise ValueError('插件 search_origin 地址无效。')
+        scope = str(data.get('scope') or 'both').strip()
+        if scope not in ('code', 'title', 'both'):
+            scope = 'both'
+        raw_pages = data.get('pages', 2)
+        pages = max(1, min(5, int(raw_pages))) if isinstance(raw_pages, int) else 2
+        raw_streams = data.get('regex_streams')
+        regex_streams = tuple(
+            {'pattern': str(item['pattern']), 'label': str(item.get('label') or '').strip()}
+            for item in (raw_streams if isinstance(raw_streams, list) else ())
+            if isinstance(item, dict) and isinstance(item.get('pattern'), str) and item['pattern']
+        )
+        return cls(
+            name=name,
+            origin=origin,
+            search_path=search_path,
+            cards=str(data.get('cards') or ''),
+            link=str(data.get('link') or ''),
+            title=str(data.get('title') or ''),
+            pages=pages,
+            ajax=bool(data.get('ajax', False)),
+            search_origin=search_origin,
+            json_items=str(data.get('json_items') or ''),
+            zero_based=bool(data.get('zero_based', False)),
+            scope=scope,
+            category=str(data.get('category') or '网页片源').strip()[:24],
+            plugin_id=str(plugin_id or data.get('id') or '').strip(),
+            resolver=str(data.get('resolver') or '').strip(),
+            title_attr=str(data.get('title_attr') or '').strip(),
+            regex_streams=regex_streams,
+        )
 
     def endpoint(self, query, page):
         page_number = page - 1 if self.zero_based else page
@@ -67,10 +117,12 @@ class SearchSite:
             link = card.select_one(self.link)
             if not link:
                 continue
-            label = card.select_one(self.title)
+            label = card.select_one(self.title) if self.title else None
             image = link.find('img')
+            attr_title = str(link.get(self.title_attr) or '') if self.title_attr else ''
             title = (
                 (image.get('alt') if image and self.name in ('JavGuru', 'Javtiful') else '')
+                or attr_title
                 or (link.get('title') if self.name == 'Xvideos' else '')
                 or (label.get_text(' ', strip=True) if label else '')
                 or link.get('title') or link.get_text(' ', strip=True)
@@ -91,30 +143,37 @@ LEGACY_WEB_ORIGINS = (
 SITES = (
     SearchSite('JAVHd', 'https://javhd.today', '/search/video/?s={query}&page={page}&ajax=1',
                'div.video', 'a.thumbnail[href], a[href*="/video/"]', '.video-title, h3, h2', ajax=True,
-               search_origin='https://javhd.name'),
+               search_origin='https://javhd.name', plugin_id='javhd', resolver='JAVHd'),
     SearchSite('JavGuru', 'https://jav.guru', '{prefix}/?s={query}',
                'main.site-main div.inside-article, main.site-main div.row',
-               'div.imgg a[href]', 'h2, h3'),
+               'div.imgg a[href]', 'h2, h3', plugin_id='javguru', resolver='JavGuru'),
     SearchSite('Javtiful', 'https://javtiful.com', '/search?q={query}&page={page}',
                'article.video-card:not(.video-card--partner)',
-               'a.video-card__thumbnail[href], a[href*="/video/"]', '.video-card__title, h2, h3, h4'),
+               'a.video-card__thumbnail[href], a[href*="/video/"]', '.video-card__title, h2, h3, h4',
+               plugin_id='javtiful', resolver='Javtiful'),
     SearchSite('MissAV', 'https://missav.ws', '/en/search/{query}?page={page}',
                '.thumbnail', 'a.text-secondary[href], .text-secondary a[href]', '.text-secondary',
-               search_origin='https://missav.live'),
+               search_origin='https://missav.live', plugin_id='missav', resolver='MissAV'),
     SearchSite('SuperJav', 'https://supjav.com', '{prefix}/?s={query}',
-               'div.post', 'h2 a[href], h3 a[href], a[href*="supjav"]', 'h2, h3'),
+               'div.post', 'h2 a[href], h3 a[href], a[href*="supjav"]', 'h2, h3',
+               plugin_id='superjav', resolver='SuperJav'),
     SearchSite('Vlxx', 'https://vlxx.sex', '/search/{query}/',
-               '#container .box .video-list', 'a[href]', '.video-name', pages=1),
+               '#container .box .video-list', 'a[href]', '.video-name', pages=1,
+               plugin_id='vlxx', resolver='Vlxx'),
     SearchSite('Eporner', 'https://www.eporner.com',
                '/api/v2/video/search/?query={query}&per_page=25&page={page}&format=json',
-               '', '', '', pages=2, json_items='videos', scope='both', category='综合视频'),
+               '', '', '', pages=2, json_items='videos', scope='both', category='综合视频',
+               plugin_id='eporner', resolver='Eporner'),
     SearchSite('Xvideos', 'https://www.xvideos.com', '/?k={query}&p={page}',
                'div.thumb-block', 'p.title a[href]', 'p.title a',
-               pages=2, zero_based=True, scope='both', category='综合视频'),
+               pages=2, zero_based=True, scope='both', category='综合视频',
+               plugin_id='xvideos', resolver='Xvideos', title_attr='title'),
     SearchSite('Hanime', 'https://hanime1.me', '/search?query={query}&page={page}',
                '.video-item-container', 'a[href*="/watch?v="]', '.title',
-               pages=2, scope='both', category='里番动漫'),
+               pages=2, scope='both', category='里番动漫',
+               plugin_id='hanime', resolver='Hanime'),
     SearchSite('HentaiCity', 'https://www.hentaicity.com', '/search/video/{query}{suffix}',
                '.outer-item', 'a.video-title[href]', 'a.video-title',
-               pages=2, scope='both', category='里番动漫'),
+               pages=2, scope='both', category='里番动漫',
+               plugin_id='hentaicity', resolver='HentaiCity'),
 )

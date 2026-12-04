@@ -1,0 +1,19 @@
+{
+  "id": "javtiful",
+  "name": "Javtiful",
+  "version": "1.0.0",
+  "category": "番号检索",
+  "scope": "code",
+  "origin": "https://javtiful.com",
+  "search_origin": "",
+  "search_path": "/search?q={query}&page={page}",
+  "cards": "article.video-card:not(.video-card--partner)",
+  "link": "a.video-card__thumbnail[href], a[href*=\"/video/\"]",
+  "title": ".video-card__title, h2, h3, h4",
+  "title_attr": "",
+  "pages": 3,
+  "ajax": false,
+  "json_items": "",
+  "zero_based": false,
+  "resolver": "Javtiful"
+}

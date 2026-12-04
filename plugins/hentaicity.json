@@ -1,0 +1,19 @@
+{
+  "id": "hentaicity",
+  "name": "HentaiCity",
+  "version": "1.0.0",
+  "category": "里番动漫",
+  "scope": "both",
+  "origin": "https://www.hentaicity.com",
+  "search_origin": "",
+  "search_path": "/search/video/{query}{suffix}",
+  "cards": ".outer-item",
+  "link": "a.video-title[href]",
+  "title": "a.video-title",
+  "title_attr": "",
+  "pages": 2,
+  "ajax": false,
+  "json_items": "",
+  "zero_based": false,
+  "resolver": "HentaiCity"
+}

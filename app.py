@@ -19,10 +19,12 @@ from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from catalog import (
-    Film, LEGACY_WEB_ORIGINS, WEB_SITES, WEB_SOURCES, details, episode_identity, fetch_manifest,
-    http_url, import_sources, is_direct_media, normalize_code, probe_source, search, title_key,
+    Film, LEGACY_WEB_ORIGINS, SCRIPT_PLUGINS, WEB_SITES, WEB_SOURCES, details, episode_identity,
+    fetch_manifest, find_web_url_by_plugin_id, http_url, import_sources, is_direct_media,
+    normalize_code, probe_source, search, title_key,
 )
 from playback import Playback
+from plugin_manager import DEFAULT_REPO_URL, PluginManager, fetch_repo, version_tuple
 from subtitle_models import SubtitleRuntime, models_ready
 from subtitles import BLOCK_SECONDS, SubtitleSession
 
@@ -159,12 +161,15 @@ class Library(QObject):
     volumeChanged = Signal()
     frameChanged = Signal()
     subtitlesChanged = Signal()
+    pluginsChanged = Signal()
     notice = Signal(str)
 
     def __init__(self, frame_provider, settings_path=DATA):
         super().__init__()
         self.settings_path = settings_path
         self.store = load_data(settings_path)
+        self.plugin_manager = PluginManager(settings_path.parent / 'plugins', HERE / 'plugins')
+        self.plugin_manager.load_installed()
         self._sources, _, _ = import_sources(json.dumps(self.store.get('sources', [])))
         raw_known = self.store.get('known_web_sources')
         known_web = {url for url in raw_known if isinstance(url, str)} if isinstance(raw_known, list) else set()
@@ -179,6 +184,17 @@ class Library(QObject):
                 known_web.add(source.url)
         self.store['known_web_sources'] = sorted(known_web)
         self.store['web_search_sources_added'] = True
+        raw_repos = self.store.get('plugin_repos')
+        self._repo_urls = [url for url in raw_repos if isinstance(url, str) and http_url(url)] if isinstance(raw_repos, list) else []
+        if not self._repo_urls:
+            self._repo_urls = [DEFAULT_REPO_URL]
+        self._repo_cache = {}
+        self._repo_errors = {}
+        bundled = self.plugin_manager.load_bundled_repo()
+        if bundled and DEFAULT_REPO_URL in self._repo_urls:
+            self._repo_cache[DEFAULT_REPO_URL] = bundled
+        self._plugin_feedback = ''
+        self._plugin_busy = False
         old_disabled = self.store.get('disabled')
         self.disabled = {value for value in old_disabled if isinstance(value, str)} if isinstance(old_disabled, list) else set()
         old_history = self.store.get('history')
@@ -240,15 +256,107 @@ class Library(QObject):
     def results(self):
         return self._results
 
+    def _source_category(self, source):
+        if source.kind == 'web' and source.url in WEB_SITES:
+            return WEB_SITES[source.url].category
+        if source.kind == 'plugin' and source.url in SCRIPT_PLUGINS:
+            return SCRIPT_PLUGINS[source.url].category
+        if source.kind == 'json':
+            return 'JSON 扩展'
+        return ''
+
     @Property('QVariantList', notify=sourcesChanged)
     def sources(self):
         return [{
             'name': source.name,
             'url': source.url,
             'kind': source.kind,
-            'category': WEB_SITES[source.url].category if source.kind == 'web' and source.url in WEB_SITES else ('JSON 扩展' if source.kind == 'json' else ''),
+            'category': self._source_category(source),
             'enabled': source.url not in self.disabled,
         } for source in self._sources]
+
+    @Property('QVariantList', notify=pluginsChanged)
+    def pluginRepos(self):
+        rows = []
+        for url in self._repo_urls:
+            cached = self._repo_cache.get(url)
+            rows.append({
+                'url': url,
+                'name': cached['name'] if cached else (url.rsplit('/', 1)[-1] or url),
+                'description': cached['description'] if cached else '',
+                'count': len(cached['plugins']) if cached else 0,
+                'error': self._repo_errors.get(url, ''),
+                'isDefault': url == DEFAULT_REPO_URL,
+            })
+        return rows
+
+    def _installed_version(self, plugin_id):
+        record = self.plugin_manager.installed.get(plugin_id)
+        if record:
+            return str(record.get('version') or '1.0.0')
+        builtin_url = find_web_url_by_plugin_id(plugin_id)
+        if builtin_url and any(source.url == builtin_url for source in self._sources):
+            return '1.0.0'
+        return ''
+
+    @Property('QVariantList', notify=pluginsChanged)
+    def repoPlugins(self):
+        rows = []
+        seen = set()
+        for url in self._repo_urls:
+            cached = self._repo_cache.get(url)
+            if not cached:
+                continue
+            for entry in cached['plugins']:
+                if entry.id in seen:
+                    continue
+                seen.add(entry.id)
+                installed_ver = self._installed_version(entry.id)
+                has_update = bool(installed_ver) and version_tuple(entry.version) > version_tuple(installed_ver)
+                rows.append({
+                    'id': entry.id,
+                    'name': entry.name,
+                    'version': entry.version,
+                    'installedVersion': installed_ver,
+                    'installed': bool(installed_ver),
+                    'hasUpdate': has_update,
+                    'category': entry.category,
+                    'scope': entry.scope,
+                    'kind': entry.kind,
+                    'description': entry.description,
+                    'repoUrl': entry.repo_url,
+                    'repoName': entry.repo_name,
+                })
+        for pid, record in self.plugin_manager.installed.items():
+            if pid in seen:
+                continue
+            rows.append({
+                'id': pid,
+                'name': str(record.get('name') or pid),
+                'version': str(record.get('version') or '1.0.0'),
+                'installedVersion': str(record.get('version') or '1.0.0'),
+                'installed': True,
+                'hasUpdate': False,
+                'category': str(record.get('category') or '扩展插件'),
+                'scope': str(record.get('scope') or 'both'),
+                'kind': str(record.get('kind') or 'json_plugin'),
+                'description': str(record.get('description') or '已安装的本地插件'),
+                'repoUrl': str(record.get('repo_url') or ''),
+                'repoName': '本地已安装',
+            })
+        return rows
+
+    @Property(int, notify=pluginsChanged)
+    def updatablePluginCount(self):
+        return sum(1 for item in self.repoPlugins if item['hasUpdate'])
+
+    @Property(str, notify=pluginsChanged)
+    def pluginFeedback(self):
+        return self._plugin_feedback
+
+    @Property(bool, notify=pluginsChanged)
+    def pluginBusy(self):
+        return self._plugin_busy
 
     @Property(int, notify=sourcesChanged)
     def enabledCount(self):
@@ -361,9 +469,13 @@ class Library(QObject):
     @Slot('QVariantList')
     def removeSources(self, urls):
         targets = set(urls)
+        for pid, record in list(self.plugin_manager.installed.items()):
+            if record.get('source_url') in targets:
+                self.plugin_manager.uninstall(pid)
         self._sources = [source for source in self._sources if source.url not in targets]
         self.disabled.difference_update(targets)
         self.sourcesChanged.emit()
+        self.pluginsChanged.emit()
         self.save()
 
     @Slot(str)
@@ -383,6 +495,163 @@ class Library(QObject):
 
         Thread(target=probe, daemon=True).start()
 
+    def show_plugin_feedback(self, text):
+        self._plugin_feedback = text
+        self.pluginsChanged.emit()
+
+    @Slot()
+    def refreshRepos(self):
+        if self._plugin_busy:
+            return
+        urls = list(self._repo_urls)
+        if not urls:
+            self.show_plugin_feedback('请先添加插件仓库地址。')
+            return
+        self._plugin_busy = True
+        self.show_plugin_feedback('正在同步插件仓库…')
+
+        def worker():
+            results = {}
+            errors = {}
+            for url in urls:
+                try:
+                    results[url] = fetch_repo(url)
+                except ValueError as error:
+                    errors[url] = str(error)
+            self.mailbox.put(('repos_refreshed', (results, errors)))
+
+        Thread(target=worker, daemon=True).start()
+
+    @Slot(str)
+    def addRepo(self, value):
+        if self._plugin_busy:
+            return
+        url = http_url(value)
+        if not url:
+            self.show_plugin_feedback('请输入有效的 HTTP 或 HTTPS 仓库清单地址（repo.json）。')
+            return
+        if url in self._repo_urls:
+            self.show_plugin_feedback('该插件仓库已存在，正在刷新…')
+            self.refreshRepos()
+            return
+        self._plugin_busy = True
+        self.show_plugin_feedback('正在验证并拉取插件仓库…')
+
+        def worker():
+            try:
+                repo = fetch_repo(url)
+                self.mailbox.put(('repo_added', (url, repo, '')))
+            except ValueError as error:
+                self.mailbox.put(('repo_added', (url, None, str(error))))
+
+        Thread(target=worker, daemon=True).start()
+
+    @Slot(str)
+    def removeRepo(self, url):
+        if url == DEFAULT_REPO_URL or url not in self._repo_urls:
+            return
+        self._repo_urls = [item for item in self._repo_urls if item != url]
+        self._repo_cache.pop(url, None)
+        self._repo_errors.pop(url, None)
+        self.save()
+        self.show_plugin_feedback('已移除该插件仓库。')
+
+    def _find_repo_entry(self, repo_url, plugin_id):
+        cached = self._repo_cache.get(repo_url)
+        if cached:
+            for entry in cached['plugins']:
+                if entry.id == plugin_id:
+                    return entry
+        for data in self._repo_cache.values():
+            for entry in data['plugins']:
+                if entry.id == plugin_id:
+                    return entry
+        return None
+
+    @Slot(str, str)
+    def installPlugin(self, repo_url, plugin_id):
+        if self._plugin_busy:
+            return
+        entry = self._find_repo_entry(repo_url, plugin_id)
+        if entry is None:
+            self.show_plugin_feedback('未找到对应的插件信息，请先刷新仓库。')
+            return
+        self._plugin_busy = True
+        self.show_plugin_feedback(f'正在安装 {entry.name} v{entry.version}…')
+
+        def worker():
+            try:
+                old_url, source = self.plugin_manager.install(entry)
+                self.mailbox.put(('plugin_installed', (entry, old_url, source, '')))
+            except (OSError, ValueError) as error:
+                self.mailbox.put(('plugin_installed', (entry, '', None, str(error))))
+
+        Thread(target=worker, daemon=True).start()
+
+    @Slot()
+    def updateAllPlugins(self):
+        if self._plugin_busy:
+            return
+        entries = []
+        for item in self.repoPlugins:
+            if item['hasUpdate']:
+                entry = self._find_repo_entry(item['repoUrl'], item['id'])
+                if entry:
+                    entries.append(entry)
+        if not entries:
+            self.show_plugin_feedback('所有已安装插件均为最新版本。')
+            return
+        self._plugin_busy = True
+        self.show_plugin_feedback(f'正在更新 {len(entries)} 个插件…')
+
+        def worker():
+            updated = []
+            failures = []
+            for entry in entries:
+                try:
+                    old_url, source = self.plugin_manager.install(entry)
+                    updated.append((entry, old_url, source))
+                except (OSError, ValueError) as error:
+                    failures.append(f'{entry.name}：{error}')
+            self.mailbox.put(('plugins_updated', (updated, failures)))
+
+        Thread(target=worker, daemon=True).start()
+
+    @Slot(str)
+    def uninstallPlugin(self, plugin_id):
+        if self._plugin_busy:
+            return
+        removed_url = self.plugin_manager.uninstall(plugin_id)
+        if removed_url:
+            self._sources = [source for source in self._sources if source.url != removed_url]
+            self.disabled.discard(removed_url)
+            self.sourcesChanged.emit()
+            self.save()
+        self.show_plugin_feedback(f'已卸载插件 {plugin_id}。')
+
+    def _upsert_plugin_source(self, old_url, source):
+        if old_url and old_url != source.url:
+            if old_url in self.disabled:
+                self.disabled.discard(old_url)
+                self.disabled.add(source.url)
+            self._sources = [item for item in self._sources if item.url != old_url]
+        replaced = False
+        for i, existing in enumerate(self._sources):
+            if existing.url == source.url:
+                self._sources[i] = source
+                replaced = True
+                break
+        if not replaced:
+            self._sources.append(source)
+        self.disabled.discard(source.url)
+
+    def _source_scope(self, source):
+        if source.kind == 'web' and source.url in WEB_SITES:
+            return WEB_SITES[source.url].scope
+        if source.kind == 'plugin' and source.url in SCRIPT_PLUGINS:
+            return SCRIPT_PLUGINS[source.url].scope
+        return 'both'
+
     @Slot(str, result=bool)
     @Slot(str, str, result=bool)
     def runSearch(self, query, mode='auto'):
@@ -399,15 +668,13 @@ class Library(QObject):
         active = [
             source for source in self._sources
             if source.url not in self.disabled and (
-                source.kind != 'web'
-                or (source.url in WEB_SITES and (
-                    (code and WEB_SITES[source.url].scope in ('code', 'both'))
-                    or (not code and WEB_SITES[source.url].scope in ('title', 'both'))
-                ))
+                source.kind not in ('web', 'plugin')
+                or (code and self._source_scope(source) in ('code', 'both'))
+                or (not code and self._source_scope(source) in ('title', 'both'))
             )
         ]
         if code:
-            active.sort(key=lambda source: (source.kind != 'web', WEB_SITES[source.url].scope != 'code' if source.kind == 'web' else True))
+            active.sort(key=lambda source: (source.kind not in ('web', 'plugin'), self._source_scope(source) != 'code'))
         if not active:
             self.notice.emit('请先启用至少一个片源。')
             return False
@@ -906,6 +1173,53 @@ class Library(QObject):
                 self.accept_alternatives(*value)
             elif kind == 'subtitle':
                 self.accept_subtitles(*value)
+            elif kind == 'repos_refreshed':
+                self._plugin_busy = False
+                results, errors = value
+                self._repo_cache.update(results)
+                self._repo_errors = errors
+                if errors and not results:
+                    self.show_plugin_feedback(next(iter(errors.values())))
+                elif errors:
+                    self.show_plugin_feedback(f'已刷新 {len(results)} 个仓库，{len(errors)} 个仓库连接失败。')
+                else:
+                    total = len(self.repoPlugins)
+                    updates = self.updatablePluginCount
+                    extra = f'，发现 {updates} 个可更新' if updates else ''
+                    self.show_plugin_feedback(f'已同步仓库（共 {total} 个插件{extra}）。')
+            elif kind == 'repo_added':
+                self._plugin_busy = False
+                url, repo, error = value
+                if error:
+                    self.show_plugin_feedback(error)
+                else:
+                    self._repo_urls.append(url)
+                    self._repo_cache[url] = repo
+                    self._repo_errors.pop(url, None)
+                    self.save()
+                    self.show_plugin_feedback(f'已添加仓库「{repo["name"]}」（{len(repo["plugins"])} 个插件）。')
+            elif kind == 'plugin_installed':
+                self._plugin_busy = False
+                entry, old_url, source, error = value
+                if error:
+                    self.show_plugin_feedback(error)
+                else:
+                    self._upsert_plugin_source(old_url, source)
+                    self.sourcesChanged.emit()
+                    self.save()
+                    self.show_plugin_feedback(f'已安装 {entry.name} v{entry.version}，已加入片源列表。')
+            elif kind == 'plugins_updated':
+                self._plugin_busy = False
+                updated, failures = value
+                for _, old_url, source in updated:
+                    self._upsert_plugin_source(old_url, source)
+                if updated:
+                    self.sourcesChanged.emit()
+                    self.save()
+                if failures:
+                    self.show_plugin_feedback(f'已更新 {len(updated)} 个插件，失败 {len(failures)} 个。')
+                else:
+                    self.show_plugin_feedback(f'已成功更新 {len(updated)} 个插件。')
         player = self.player
         if player:
             while True:
@@ -946,7 +1260,8 @@ class Library(QObject):
     def save(self):
         self.store.update(sources=[asdict(source) for source in self._sources], disabled=sorted(self.disabled),
                           volume=self._volume, history=dict(list(self.history.items())[-300:]),
-                          subtitles={'mode': self.subtitle_mode, 'language': self.subtitle_language})
+                          subtitles={'mode': self.subtitle_mode, 'language': self.subtitle_language},
+                          plugin_repos=list(self._repo_urls))
         temporary = None
         try:
             self.settings_path.parent.mkdir(parents=True, exist_ok=True)

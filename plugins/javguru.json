@@ -1,0 +1,19 @@
+{
+  "id": "javguru",
+  "name": "JavGuru",
+  "version": "1.0.0",
+  "category": "番号检索",
+  "scope": "code",
+  "origin": "https://jav.guru",
+  "search_origin": "",
+  "search_path": "{prefix}/?s={query}",
+  "cards": "main.site-main div.inside-article, main.site-main div.row",
+  "link": "div.imgg a[href]",
+  "title": "h2, h3",
+  "title_attr": "",
+  "pages": 3,
+  "ajax": false,
+  "json_items": "",
+  "zero_based": false,
+  "resolver": "JavGuru"
+}

@@ -1,0 +1,117 @@
+{
+  "name": "片库播放器官方插件仓库",
+  "description": "官方维护的片源插件清单，支持一键热安装与更新（无需重打包 EXE）。",
+  "version": 1,
+  "plugins": [
+    {
+      "id": "javhd",
+      "name": "JAVHd",
+      "version": "1.0.0",
+      "category": "番号检索",
+      "scope": "code",
+      "kind": "json_plugin",
+      "description": "JAVHd 番号检索，通过 AJAX 搜索接口获取片目与站内线路。",
+      "url": "javhd.json",
+      "sha256": "dcee31034c29fa5de2db4068c08f2db02de6dc0809f24366f3f1dce26296bce5"
+    },
+    {
+      "id": "javguru",
+      "name": "JavGuru",
+      "version": "1.0.0",
+      "category": "番号检索",
+      "scope": "code",
+      "kind": "json_plugin",
+      "description": "JavGuru 番号检索，支持自动解析多级站内播放器线路。",
+      "url": "javguru.json",
+      "sha256": "7d6020bf520fdc07bdcc06e483955add4f5f43addc34fa864643822c74b4235f"
+    },
+    {
+      "id": "javtiful",
+      "name": "Javtiful",
+      "version": "1.0.0",
+      "category": "番号检索",
+      "scope": "code",
+      "kind": "json_plugin",
+      "description": "Javtiful 番号检索，支持站内 playback 接口直接获取高清流。",
+      "url": "javtiful.json",
+      "sha256": "72af48dbaba159b1f0d1b495ff469f73f1cc3864c617fbc320de252a92c6cbeb"
+    },
+    {
+      "id": "missav",
+      "name": "MissAV",
+      "version": "1.0.0",
+      "category": "番号检索",
+      "scope": "code",
+      "kind": "json_plugin",
+      "description": "MissAV 番号检索，支持本机 HLS 转发实现站内高清播放。",
+      "url": "missav.json",
+      "sha256": "af3412bea430842d737bca9b7e9a327ad313921242516963fe4c2b8fb881f3ec"
+    },
+    {
+      "id": "superjav",
+      "name": "SuperJav",
+      "version": "1.0.0",
+      "category": "番号检索",
+      "scope": "code",
+      "kind": "json_plugin",
+      "description": "SuperJav 番号检索，支持多线路站内播放器解析。",
+      "url": "superjav.json",
+      "sha256": "52ebcd3778dcaee0b4d14182f935fbd44e22dfcb7bdc0e583f0731041b8d8652"
+    },
+    {
+      "id": "vlxx",
+      "name": "Vlxx",
+      "version": "1.0.0",
+      "category": "番号检索",
+      "scope": "code",
+      "kind": "json_plugin",
+      "description": "Vlxx 番号检索，支持站内 AJAX 线路解析。",
+      "url": "vlxx.json",
+      "sha256": "f12e31478663f386b8680577d62ef850fcf7280f0145301005b1f01d213ad9b5"
+    },
+    {
+      "id": "eporner",
+      "name": "Eporner",
+      "version": "1.0.0",
+      "category": "综合视频",
+      "scope": "both",
+      "kind": "json_plugin",
+      "description": "Eporner 官方 JSON 搜索接口，支持最高 4K / 1080p 多清晰度 MP4 直链。",
+      "url": "eporner.json",
+      "sha256": "a547c05d5aec5b2e1a9a0ccafbfe0c3b81b48d54afc037e6fb5fcb52a1f97ab0"
+    },
+    {
+      "id": "xvideos",
+      "name": "Xvideos",
+      "version": "1.0.0",
+      "category": "综合视频",
+      "scope": "both",
+      "kind": "json_plugin",
+      "description": "Xvideos 综合检索，直接提取 HLS 高清与 MP4 直链。",
+      "url": "xvideos.json",
+      "sha256": "50f35b017a8a78ccb2c5652fd335edf5d87b9c2adef0c9b08592dcca650c4f08"
+    },
+    {
+      "id": "hanime",
+      "name": "Hanime",
+      "version": "1.0.0",
+      "category": "里番动漫",
+      "scope": "both",
+      "kind": "json_plugin",
+      "description": "Hanime (hanime1.me) 里番动漫库，直接提取 1080p / 720p / 480p MP4 直链。",
+      "url": "hanime.json",
+      "sha256": "c7328c3b372bbfa42478de7b05cdac4c6fcc5619530212dc57c613effbfcbb2c"
+    },
+    {
+      "id": "hentaicity",
+      "name": "HentaiCity",
+      "version": "1.0.0",
+      "category": "里番动漫",
+      "scope": "both",
+      "kind": "json_plugin",
+      "description": "HentaiCity 里番动漫库，自动提取主播放器 HLS 高清清单。",
+      "url": "hentaicity.json",
+      "sha256": "e1701f78bdb608bda6fdc60e4c24fbc8e0503fb2513eb7c8432a22098da545c1"
+    }
+  ]
+}

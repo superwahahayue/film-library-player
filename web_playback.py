@@ -229,23 +229,44 @@ def site_api(site, base, body, request):
                 yield Media(url, base, 'HLS 高清')
 
 
-def resolve_media(site, page_url, *, stopped=None):
+def extract_regex_streams(base, body, rules):
+    for rule in rules or ():
+        if not isinstance(rule, dict):
+            continue
+        pattern = rule.get('pattern')
+        if not isinstance(pattern, str) or not pattern:
+            continue
+        label = str(rule.get('label') or '').strip()
+        try:
+            for match in re.finditer(pattern, body):
+                raw = match.group(1) if match.lastindex else match.group(0)
+                url = web_url(base, raw.replace(r'\/', '/').replace(r'\u0026', '&'))
+                if url:
+                    yield Media(url, base, label)
+        except re.error:
+            continue
+
+
+def resolve_media(site, page_url, *, stopped=None, resolver='', regex_streams=()):
     if stopped is not None and stopped.is_set():
         return ()
+    target = resolver or site
     request = PlaybackPage()
     base, body = request.read(page_url, page_url)
     document = BeautifulSoup(body, 'html.parser')
     streams = []
     error = None
+    if regex_streams:
+        streams.extend(extract_regex_streams(base, body, regex_streams))
     try:
         if stopped is None or not stopped.is_set():
-            streams.extend(site_api(site, base, body, request))
+            streams.extend(site_api(target, base, body, request))
     except ValueError as problem:
         error = problem
-    if not streams or site not in ('Eporner', 'Xvideos', 'HentaiCity'):
+    if not streams or target not in ('Eporner', 'Xvideos', 'HentaiCity'):
         streams.extend(direct_media(base, body, document))
-    if not streams and site in ('JAVHd', 'JavGuru', 'SuperJav', 'Vlxx'):
-        pending = [(x, base, 0) for x in list(player_links(document, body, base, site, request))[:8]]
+    if not streams and target in ('JAVHd', 'JavGuru', 'SuperJav', 'Vlxx'):
+        pending = [(x, base, 0) for x in list(player_links(document, body, base, target, request))[:8]]
         base_host = (urlsplit(base).hostname or '').removeprefix('www.')
         hosts = {host.removeprefix('www.') for host in (*PLAYER_HOSTS, base_host, 'lk1.supremejav.com') if host}
         seen = {base}
@@ -272,7 +293,7 @@ def resolve_media(site, page_url, *, stopped=None):
             if streams:
                 break
             if depth == 0:
-                for link in player_links(embedded, markup, embed, 'JavGuru' if site == 'JavGuru' else '', request):
+                for link in player_links(embedded, markup, embed, 'JavGuru' if target == 'JavGuru' else '', request):
                     if len(pending) < 8:
                         pending.append((link, embed, 1))
     unique = {stream.url: stream for stream in reversed(streams)}

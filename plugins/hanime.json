@@ -1,0 +1,19 @@
+{
+  "id": "hanime",
+  "name": "Hanime",
+  "version": "1.0.0",
+  "category": "里番动漫",
+  "scope": "both",
+  "origin": "https://hanime1.me",
+  "search_origin": "",
+  "search_path": "/search?query={query}&page={page}",
+  "cards": ".video-item-container",
+  "link": "a[href*=\"/watch?v=\"]",
+  "title": ".title",
+  "title_attr": "",
+  "pages": 2,
+  "ajax": false,
+  "json_items": "",
+  "zero_based": false,
+  "resolver": "Hanime"
+}

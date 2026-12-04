@@ -37,8 +37,56 @@ class Film:
     stream_referers: tuple = ()
 
 
-WEB_SITES = {site.origin + '/': site for site in SITES}
-WEB_SOURCES = tuple(Source(site.name, url, 'web') for url, site in WEB_SITES.items())
+BUILTIN_WEB_SITES = {site.origin + '/': site for site in SITES}
+WEB_SITES = dict(BUILTIN_WEB_SITES)
+WEB_SOURCES = tuple(Source(site.name, url, 'web') for url, site in BUILTIN_WEB_SITES.items())
+SCRIPT_PLUGINS = {}
+
+
+def find_web_url_by_plugin_id(plugin_id):
+    if not plugin_id:
+        return ''
+    for url, site in WEB_SITES.items():
+        if site.plugin_id == plugin_id:
+            return url
+    return ''
+
+
+def register_web_site(site):
+    new_url = site.origin.rstrip('/') + '/'
+    old_url = ''
+    if site.plugin_id:
+        for url, existing in list(WEB_SITES.items()):
+            if existing.plugin_id == site.plugin_id and url != new_url:
+                old_url = url
+                WEB_SITES.pop(url, None)
+    WEB_SITES[new_url] = site
+    return old_url
+
+
+def unregister_web_site(url, plugin_id=''):
+    if url in WEB_SITES and url not in BUILTIN_WEB_SITES:
+        WEB_SITES.pop(url, None)
+    elif url in BUILTIN_WEB_SITES:
+        WEB_SITES[url] = BUILTIN_WEB_SITES[url]
+    if plugin_id:
+        for existing_url, existing_site in list(WEB_SITES.items()):
+            if existing_site.plugin_id == plugin_id and existing_url not in BUILTIN_WEB_SITES:
+                WEB_SITES.pop(existing_url, None)
+
+
+def register_script_plugin(plugin):
+    old_url = ''
+    for url, existing in list(SCRIPT_PLUGINS.items()):
+        if existing.id == plugin.id and url != plugin.url:
+            old_url = url
+            SCRIPT_PLUGINS.pop(url, None)
+    SCRIPT_PLUGINS[plugin.url] = plugin
+    return old_url
+
+
+def unregister_script_plugin(url):
+    SCRIPT_PLUGINS.pop(url, None)
 
 
 def http_url(value):
@@ -113,8 +161,9 @@ def import_sources(raw, existing=()):
         url = http_url(entry.get('url') or entry.get('api') or entry.get('endpoint'))
         kind = entry.get('kind', 'maccms')
         detail_url = http_url(entry.get('detail_url'))
-        if (not url or kind not in ('maccms', 'json', 'web') or
+        if (not url or kind not in ('maccms', 'json', 'web', 'plugin') or
                 (kind == 'web' and url not in WEB_SITES) or
+                (kind == 'plugin' and url not in SCRIPT_PLUGINS) or
                 (entry.get('detail_url') and (not detail_url or kind != 'json'))):
             invalid += 1
         elif url in seen:
@@ -435,7 +484,31 @@ class WebProvider:
         return ()
 
 
-PROVIDERS = {'maccms': MacCMSProvider, 'json': JsonProvider, 'web': WebProvider}
+class ScriptPluginProvider:
+    @staticmethod
+    def search_pages(source, query):
+        from plugin_manager import run_script_search
+
+        plugin = SCRIPT_PLUGINS.get(source.url)
+        if plugin is None:
+            raise ValueError('该脚本插件尚未安装或已被卸载。')
+        yield lambda: run_script_search(plugin, source, query, normalize_code(query))
+
+    @staticmethod
+    def probe(source):
+        plugin = SCRIPT_PLUGINS.get(source.url)
+        if plugin is None:
+            raise ValueError('该脚本插件尚未安装。')
+        sample = 'ABC-123' if plugin.scope == 'code' else 'test'
+        load = next(ScriptPluginProvider.search_pages(source, sample))
+        return f'脚本插件可读取（测试返回 {len(load())} 条）'
+
+    @staticmethod
+    def detail_pages(film, refresh):
+        return ()
+
+
+PROVIDERS = {'maccms': MacCMSProvider, 'json': JsonProvider, 'web': WebProvider, 'plugin': ScriptPluginProvider}
 
 
 def probe_source(source):
@@ -464,7 +537,7 @@ def search(source, query, *, code=None, stopped=None):
                            (film.code == code or (not film.code and code in title_codes(film.title)))]
             else:
                 matches = [film for film in films if film.title and query_key in title_key(film.title)]
-                if not matches and source.kind == 'web':
+                if not matches and source.kind in ('web', 'plugin'):
                     matches = [film for film in films if film.title][:20]
             if matches:
                 return matches[:40]
@@ -476,9 +549,20 @@ def search(source, query, *, code=None, stopped=None):
 def details(film, *, refresh=False, stopped=None):
     if film.lines and not refresh:
         return film
+    if film.source.kind == 'plugin':
+        from plugin_manager import run_script_resolve
+
+        plugin = SCRIPT_PLUGINS.get(film.source.url)
+        if plugin is None:
+            raise ValueError('该脚本插件尚未安装。')
+        lines, referers = run_script_resolve(plugin, film, stopped=stopped)
+        return replace(film, lines=lines, stream_referers=referers)
     if film.page_url and film.source.kind == 'web':
         site = WEB_SITES[film.source.url]
-        streams = resolve_media(site.name, film.page_url, stopped=stopped)
+        streams = resolve_media(
+            site.name, film.page_url, stopped=stopped,
+            resolver=site.resolver, regex_streams=site.regex_streams,
+        )
         lines = tuple((stream.label or f'线路 {number}', (('正片', stream.url),))
                       for number, stream in enumerate(streams, 1))
         return replace(film, lines=lines, stream_referers=tuple((s.url, s.referer) for s in streams))

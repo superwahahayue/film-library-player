@@ -1,0 +1,19 @@
+{
+  "id": "missav",
+  "name": "MissAV",
+  "version": "1.0.0",
+  "category": "番号检索",
+  "scope": "code",
+  "origin": "https://missav.ws",
+  "search_origin": "https://missav.live",
+  "search_path": "/en/search/{query}?page={page}",
+  "cards": ".thumbnail",
+  "link": "a.text-secondary[href], .text-secondary a[href]",
+  "title": ".text-secondary",
+  "title_attr": "",
+  "pages": 3,
+  "ajax": false,
+  "json_items": "",
+  "zero_based": false,
+  "resolver": "MissAV"
+}

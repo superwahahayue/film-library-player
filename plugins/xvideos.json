@@ -1,0 +1,19 @@
+{
+  "id": "xvideos",
+  "name": "Xvideos",
+  "version": "1.0.0",
+  "category": "综合视频",
+  "scope": "both",
+  "origin": "https://www.xvideos.com",
+  "search_origin": "",
+  "search_path": "/?k={query}&p={page}",
+  "cards": "div.thumb-block",
+  "link": "p.title a[href]",
+  "title": "p.title a",
+  "title_attr": "title",
+  "pages": 2,
+  "ajax": false,
+  "json_items": "",
+  "zero_based": true,
+  "resolver": "Xvideos"
+}
