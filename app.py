@@ -406,6 +406,9 @@ class Library(QObject):
         episodes = self.lines[self.line_index][1] if self.line_index >= 0 else ()
         film = self.film
         return {'key': self.selected_key, 'title': film.title if film else '',
+                'code': film.code if film else '', 'year': film.year if film else '',
+                'category': film.category if film else '', 'note': film.note if film else '',
+                'description': film.description if film else '',
                 'meta': '  ·  '.join(value for value in (film.code, film.year, film.category, film.note) if value) if film else '',
                 'providers': [item.source.name for item in group], 'sourceIndex': self.source_index,
                 'lines': [name for name, _ in self.lines], 'lineIndex': self.line_index,
@@ -917,6 +920,13 @@ class Library(QObject):
         if self.line_index >= 0 and 0 <= index < len(self.lines[self.line_index][1]):
             self.episode_index = index
             self.selectionChanged.emit()
+
+    @Slot(int)
+    def playEpisode(self, index):
+        if self.line_index >= 0 and 0 <= index < len(self.lines[self.line_index][1]):
+            self.episode_index = index
+            self.selectionChanged.emit()
+            self.playSelection()
 
     @Slot()
     def playSelection(self):
