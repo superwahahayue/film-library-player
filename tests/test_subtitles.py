@@ -8,8 +8,12 @@ from unittest.mock import Mock, patch
 
 import av
 
+from app import subtitle_model_path
 from playback import Playback, build_tempo_filter
-from subtitle_models import SubtitleError, SubtitleRuntime, model_download_url
+from subtitle_models import (
+    HF_MIRROR_ENDPOINT, HF_OFFICIAL_ENDPOINT, ModelFile, SubtitleError, SubtitleRuntime,
+    download_from_endpoints, model_download_endpoints, model_download_url,
+)
 from subtitles import (
     CaptionBlock, SubtitleSession, align_cues, cache_key, export_srt, parse_subtitle_file,
     read_block, save_block,
@@ -79,23 +83,71 @@ class CaptionCacheTests(unittest.TestCase):
 
 
 class SubtitleOptimizationTests(unittest.TestCase):
-    def test_model_download_url_respects_hf_endpoint(self):
+    def test_model_download_url_respects_hf_endpoint_and_proxy(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop('HF_ENDPOINT', None)
+            with patch('subtitle_models.getproxies', return_value={}):
+                self.assertEqual(model_download_endpoints(), (HF_MIRROR_ENDPOINT, HF_OFFICIAL_ENDPOINT))
+                self.assertEqual(
+                    model_download_url('org/repo', 'rev', 'model.bin'),
+                    'https://hf-mirror.com/org/repo/resolve/rev/model.bin',
+                )
+            with patch('subtitle_models.getproxies', return_value={'https': 'http://127.0.0.1:7890'}):
+                self.assertEqual(model_download_endpoints(), (HF_OFFICIAL_ENDPOINT, HF_MIRROR_ENDPOINT))
+                self.assertEqual(
+                    model_download_url('org/repo', 'rev', 'model.bin'),
+                    'https://huggingface.co/org/repo/resolve/rev/model.bin',
+                )
+        with patch.dict(os.environ, {'HF_ENDPOINT': 'https://custom.mirror/'}, clear=False):
+            self.assertEqual(model_download_endpoints(), ('https://custom.mirror',))
             self.assertEqual(
                 model_download_url('org/repo', 'rev', 'model.bin'),
-                'https://huggingface.co/org/repo/resolve/rev/model.bin',
-            )
-        with patch.dict(os.environ, {'HF_ENDPOINT': 'https://hf-mirror.com/'}, clear=False):
-            self.assertEqual(
-                model_download_url('org/repo', 'rev', 'model.bin'),
-                'https://hf-mirror.com/org/repo/resolve/rev/model.bin',
+                'https://custom.mirror/org/repo/resolve/rev/model.bin',
             )
         with patch.dict(os.environ, {'HF_ENDPOINT': 'not a url'}, clear=False):
-            self.assertEqual(
-                model_download_url('org/repo', 'rev', 'model.bin'),
-                'https://huggingface.co/org/repo/resolve/rev/model.bin',
+            with patch('subtitle_models.getproxies', return_value={}):
+                self.assertEqual(
+                    model_download_url('org/repo', 'rev', 'model.bin'),
+                    'https://hf-mirror.com/org/repo/resolve/rev/model.bin',
+                )
+
+    def test_download_from_endpoints_falls_back_on_error(self):
+        calls = []
+
+        def fake_download(url, path, file, stopped, progress, attempts=3):
+            calls.append((url, attempts))
+            if url.startswith(HF_MIRROR_ENDPOINT):
+                raise SubtitleError('mirror down')
+
+        with patch('subtitle_models.download_file', side_effect=fake_download):
+            used = download_from_endpoints(
+                [HF_MIRROR_ENDPOINT, HF_OFFICIAL_ENDPOINT],
+                'org/repo', 'rev', Path('unused/model.bin'), ModelFile('model.bin', 10),
+                Event(), lambda _: None,
             )
+        self.assertEqual(used, HF_OFFICIAL_ENDPOINT)
+        self.assertEqual(calls, [
+            ('https://hf-mirror.com/org/repo/resolve/rev/model.bin', 2),
+            ('https://huggingface.co/org/repo/resolve/rev/model.bin', 3),
+        ])
+
+    def test_subtitle_model_path_priority_and_runtime_set_root(self):
+        settings = Path('D:/tmp/settings.json')
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('FILMLIBRARY_MODELS_DIR', None)
+            with patch('app.models_ready', return_value=False):
+                self.assertEqual(subtitle_model_path(settings), settings.parent / 'subtitle-models')
+                self.assertEqual(subtitle_model_path(settings, 'E:/my-models'), Path('E:/my-models'))
+        with patch.dict(os.environ, {'FILMLIBRARY_MODELS_DIR': 'F:/env-models'}, clear=False):
+            self.assertEqual(subtitle_model_path(settings, 'E:/my-models'), Path('F:/env-models'))
+
+        runtime = SubtitleRuntime(Path('E:/a'))
+        runtime.device = 'cuda'
+        runtime.whisper = object()
+        runtime.set_root(Path('E:/b'))
+        self.assertEqual(runtime.root, Path('E:/b'))
+        self.assertEqual(runtime.device, '')
+        self.assertIsNone(runtime.whisper)
 
     def test_generate_handles_cantonese_aliases_and_unsupported_languages(self):
         runtime = SubtitleRuntime(Path('unused'))

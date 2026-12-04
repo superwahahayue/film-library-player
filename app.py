@@ -33,9 +33,11 @@ HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FilmLibrary' / 'settings.json'
 
 
-def subtitle_model_path(settings_path):
-    if path := os.environ.get('FILMLIBRARY_MODELS_DIR'):
+def subtitle_model_path(settings_path, custom_dir=''):
+    if path := os.environ.get('FILMLIBRARY_MODELS_DIR', '').strip():
         return Path(path)
+    if custom := str(custom_dir or '').strip():
+        return Path(custom)
     location = Path(sys.executable).parent if getattr(sys, 'frozen', False) else HERE
     portable = location / 'subtitle-models'
     return portable if models_ready(portable) else settings_path.parent / 'subtitle-models'
@@ -246,7 +248,8 @@ class Library(QObject):
         settings = settings if isinstance(settings, dict) else {}
         self.subtitle_mode = settings.get('mode') if settings.get('mode') in ('auto', 'cpu', 'cuda') else 'auto'
         self.subtitle_language = settings.get('language') if settings.get('language') in ('', 'ja', 'en', 'ko', 'zh') else ''
-        self.subtitle_runtime = SubtitleRuntime(subtitle_model_path(settings_path))
+        self.subtitle_models_custom_dir = str(settings.get('models_dir') or '').strip()
+        self.subtitle_runtime = SubtitleRuntime(subtitle_model_path(settings_path, self.subtitle_models_custom_dir))
         self.subtitle_models_ready = models_ready(self.subtitle_runtime.root)
         self.subtitle_cache = settings_path.parent / 'subtitle-cache'
         self.subtitle_enabled = False
@@ -416,10 +419,15 @@ class Library(QObject):
     @Property('QVariantMap', notify=subtitlesChanged)
     def subtitles(self):
         can_export = bool(self.external_cues or any(block.cues for block in self.subtitle_blocks.values()))
+        models_dir = self.subtitle_runtime.root
+        browse_dir = models_dir if models_dir.is_dir() else models_dir.parent
         return {'active': self.subtitle_enabled, 'busy': self.subtitle_busy, 'covered': self.subtitle_covered,
                 'text': self.subtitle_text, 'status': self.subtitle_status, 'device': self.subtitle_device,
                 'error': self.subtitle_error, 'mode': self.subtitle_mode, 'language': self.subtitle_language,
-                'modelsReady': self.subtitle_models_ready, 'canExport': can_export}
+                'modelsReady': self.subtitle_models_ready, 'canExport': can_export,
+                'modelsDir': str(models_dir), 'modelsDirUrl': QUrl.fromLocalFile(str(browse_dir)).toString(),
+                'modelsCustom': bool(self.subtitle_models_custom_dir),
+                'modelsLockedByEnv': bool(os.environ.get('FILMLIBRARY_MODELS_DIR', '').strip())}
 
     @Property(float, notify=positionChanged)
     def position(self):
@@ -1048,6 +1056,68 @@ class Library(QObject):
             return
         self.notice.emit(f'已导出 SRT 字幕 · {Path(path).name}')
 
+    @Slot(str, result=bool)
+    def setSubtitleModelsDir(self, value):
+        if self.subtitle_busy:
+            self.notice.emit('字幕正在下载或生成中，请先关闭字幕后再更改模型目录。')
+            return False
+        raw = str(value or '').strip()
+        if raw.startswith('file:'):
+            raw = QUrl(raw).toLocalFile().strip()
+        if not raw:
+            self.notice.emit('模型目录路径不能为空。')
+            return False
+        try:
+            target = Path(raw).expanduser()
+            if target.exists() and not target.is_dir():
+                self.notice.emit('请选择文件夹路径，而不是单个文件。')
+                return False
+            if not models_ready(target) and models_ready(target / 'subtitle-models'):
+                target = target / 'subtitle-models'
+            target = target.resolve() if target.exists() else target
+        except OSError:
+            self.notice.emit('模型目录路径无效。')
+            return False
+        if self.subtitle_session:
+            self.disableSubtitles()
+        self.subtitle_models_custom_dir = str(target)
+        effective = subtitle_model_path(self.settings_path, self.subtitle_models_custom_dir)
+        self.subtitle_runtime.set_root(effective)
+        self.subtitle_models_ready = models_ready(self.subtitle_runtime.root)
+        self.save()
+        self.subtitlesChanged.emit()
+        if os.environ.get('FILMLIBRARY_MODELS_DIR', '').strip():
+            self.notice.emit('已保存设置，但当前受环境变量 FILMLIBRARY_MODELS_DIR 覆盖。')
+        elif self.subtitle_models_ready:
+            self.notice.emit(f'模型目录已切换并检测到完整模型：{effective}')
+        else:
+            self.notice.emit(f'模型目录已设为：{effective}（首次生成时自动下载）')
+        return True
+
+    @Slot()
+    def resetSubtitleModelsDir(self):
+        if self.subtitle_busy:
+            self.notice.emit('字幕正在下载或生成中，请先关闭字幕后再重置模型目录。')
+            return
+        if self.subtitle_session:
+            self.disableSubtitles()
+        self.subtitle_models_custom_dir = ''
+        effective = subtitle_model_path(self.settings_path, '')
+        self.subtitle_runtime.set_root(effective)
+        self.subtitle_models_ready = models_ready(self.subtitle_runtime.root)
+        self.save()
+        self.subtitlesChanged.emit()
+        self.notice.emit(f'已恢复默认模型目录：{effective}')
+
+    @Slot()
+    def openSubtitleModelsDir(self):
+        root = self.subtitle_runtime.root
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(root)))
+        except OSError:
+            self.notice.emit(f'无法创建或打开目录：{root}')
+
     @Slot(str, str)
     def enableSubtitles(self, mode, language):
         if not self.playing or self.state not in ('playing', 'paused'):
@@ -1460,7 +1530,11 @@ class Library(QObject):
         self.store.update(sources=[asdict(source) for source in self._sources], disabled=sorted(self.disabled),
                           volume=self._volume, history=dict(list(self.history.items())[-300:]),
                           recent=self.recent[:16],
-                          subtitles={'mode': self.subtitle_mode, 'language': self.subtitle_language},
+                          subtitles={
+                              'mode': self.subtitle_mode,
+                              'language': self.subtitle_language,
+                              'models_dir': self.subtitle_models_custom_dir,
+                          },
                           plugin_repos=list(self._repo_urls))
         temporary = None
         try:

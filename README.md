@@ -18,7 +18,10 @@
 播放视频后，点击底部控制栏右侧的字幕图标按钮，选择原声音轨语言与推理设备，点击「生成字幕」即可在画面底部显示离线中文字幕：
 
 - **分段预读、外挂与导出**：播放器优先处理当前播放位置所在的 30 秒片段，再在后台向前预读；等待首段时可手动点播放提前继续观看。生成结果按视频地址、版本和语言缓存于本机，拖动到已预读区间内会自动复用当前会话。字幕设置弹窗同时支持**加载本地 `.srt / .vtt` 外挂字幕**及**将已生成字幕导出为 `.srt` 文件**。
-- **离线模型与路径**：首次使用从 Hugging Face 下载约 985 MB 模型（国内网络可设置环境变量 `HF_ENDPOINT`，例如 `https://hf-mirror.com`），语音识别与翻译全程在本机执行。模型默认保存在 `%LOCALAPPDATA%\FilmLibrary\subtitle-models`，字幕缓存在 `subtitle-cache`。迁移设备时可将 `subtitle-models` 目录放在 EXE 同级目录，或用 `FILMLIBRARY_MODELS_DIR` 指定路径。
+- **离线模型下载与路径管理**：
+  - **自动选源与镜像回退**：首次生成字幕时自动下载约 985 MB 模型（内置断点续传与 SHA-256 校验），语音识别与翻译全程在本机执行。未检测到系统代理时**自动优先走国内镜像** `https://hf-mirror.com`（失败自动回退 `huggingface.co`）；检测到系统代理时优先走官方源（失败自动回退镜像）；也可通过环境变量 `HF_ENDPOINT` 手动指定镜像地址。
+  - **界面修改模型位置**：在字幕设置弹窗的「模型位置」中可直接点击**更改**选择任意文件夹（或手动输入路径回车）、点击**打开**快速定位目录、或点击**默认**恢复默认路径；若所选目录下存在 `subtitle-models` 完整子目录会自动识别。
+  - **目录优先级**：`FILMLIBRARY_MODELS_DIR` 环境变量 > 界面自定义模型位置 > EXE 同级完整的 `subtitle-models` 目录 > 默认 `%LOCALAPPDATA%\FilmLibrary\subtitle-models`（字幕缓存在 `%LOCALAPPDATA%\FilmLibrary\subtitle-cache`）。升级便携目录（如 `dist\subtitle-cuda\`）时只需替换 `FilmLibrary.exe`，保留旁的 `subtitle-models` 与 `cuda` 目录即可免重新下载。
 - **模型说明**：语音转写使用 [faster-whisper Small](https://huggingface.co/Systran/faster-whisper-small)（中文与粤语直接输出），外语翻译使用 [Meta M2M100 418M](https://huggingface.co/facebook/m2m100_418M) 的 [CTranslate2 INT8 转换版](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8)。
 
 ### NVIDIA CUDA 加速

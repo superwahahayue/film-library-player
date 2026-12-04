@@ -23,7 +23,23 @@ Popup {
         nameFilters: ["SRT 字幕 (*.srt)"]
         onAccepted: library.exportSubtitles(selectedFile)
     }
-    width: Math.min(460, parent.width - 40)
+    FolderDialog {
+        id: modelsFolderDialog
+        title: "选择字幕模型存放目录"
+        currentFolder: library.subtitles.modelsDirUrl
+        onAccepted: {
+            library.setSubtitleModelsDir(selectedFolder.toString())
+            modelsDirField.text = library.subtitles.modelsDir
+        }
+    }
+    Connections {
+        target: library
+        function onSubtitlesChanged() {
+            if (!modelsDirField.activeFocus)
+                modelsDirField.text = library.subtitles.modelsDir
+        }
+    }
+    width: Math.min(520, parent.width - 40)
     x: Math.round((parent.width - width) / 2)
     y: Math.round((parent.height - height) / 2)
     padding: 24
@@ -32,6 +48,7 @@ Popup {
     onOpened: {
         device.currentIndex = Math.max(0, devices.indexOf(library.subtitles.mode))
         language.currentIndex = Math.max(0, languages.indexOf(library.subtitles.language))
+        modelsDirField.text = library.subtitles.modelsDir
     }
     enter: Transition {
         ParallelAnimation {
@@ -92,13 +109,91 @@ Popup {
                         model: ["自动（优先 CUDA）", "CPU", "CUDA（NVIDIA）"]
                     }
                 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Text { text: "模型位置"; color: Theme.muted; font.family: Theme.family; font.pixelSize: 13; Layout.preferredWidth: 70 }
+                    TextField {
+                        id: modelsDirField
+                        objectName: "subtitleModelsDir"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        leftPadding: 12
+                        rightPadding: 12
+                        enabled: !library.subtitles.busy && !library.subtitles.modelsLockedByEnv
+                        text: library.subtitles.modelsDir
+                        color: Theme.text; font.family: Theme.family; font.pixelSize: 12
+                        selectionColor: Theme.selected; selectedTextColor: Theme.text
+                        placeholderText: "选择或输入模型文件夹路径"
+                        placeholderTextColor: Theme.subdued
+                        selectByMouse: true
+                        onAccepted: {
+                            if (text.trim() !== library.subtitles.modelsDir)
+                                library.setSubtitleModelsDir(text)
+                            text = library.subtitles.modelsDir
+                        }
+                        background: Rectangle {
+                            color: Theme.panel; radius: Theme.radiusSm
+                            border.width: 1
+                            border.color: modelsDirField.activeFocus ? Theme.lineAccent : Theme.line
+                            Behavior on border.color { ColorAnimation { duration: Theme.quick } }
+                        }
+                    }
+                    MotionButton {
+                        objectName: "browseModelsDirButton"
+                        touch: 34
+                        text: "更改"
+                        appearance: "quiet"
+                        hint: "选择模型存放文件夹"
+                        enabled: !library.subtitles.busy && !library.subtitles.modelsLockedByEnv
+                        onClicked: modelsFolderDialog.open()
+                    }
+                    MotionButton {
+                        objectName: "openModelsDirButton"
+                        touch: 34
+                        text: "打开"
+                        appearance: "quiet"
+                        hint: "在资源管理器中打开当前模型目录"
+                        onClicked: library.openSubtitleModelsDir()
+                    }
+                    MotionButton {
+                        objectName: "resetModelsDirButton"
+                        visible: library.subtitles.modelsCustom && !library.subtitles.modelsLockedByEnv
+                        touch: 34
+                        text: "默认"
+                        appearance: "quiet"
+                        hint: "恢复默认模型目录"
+                        enabled: !library.subtitles.busy
+                        onClicked: library.resetSubtitleModelsDir()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Item { Layout.preferredWidth: 70 }
+                    Rectangle {
+                        Layout.preferredWidth: 6; Layout.preferredHeight: 6; radius: 3
+                        Layout.alignment: Qt.AlignVCenter
+                        color: library.subtitles.modelsReady ? Theme.ok : Theme.accent
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: library.subtitles.modelsLockedByEnv
+                              ? "当前由环境变量 FILMLIBRARY_MODELS_DIR 指定"
+                              : library.subtitles.modelsReady
+                                ? "已检测到完整离线模型，可直接生成字幕"
+                                : "首次生成自动下载约 985 MB（无代理自动走国内镜像）"
+                        color: library.subtitles.modelsReady ? Theme.ok : Theme.subdued
+                        font.family: Theme.family; font.pixelSize: 11; wrapMode: Text.Wrap
+                    }
+                }
             }
         }
         Rectangle {
             id: statusBox
             readonly property string message: library.subtitles.status
                   ? (library.subtitles.device ? library.subtitles.device + " · " : "") + library.subtitles.status
-                  : library.subtitles.modelsReady ? "" : "首次生成需下载约 985 MB 的模型，音频全程在本机处理。"
+                  : ""
             readonly property bool ready: !library.subtitles.error && !library.subtitles.busy && library.subtitles.active && library.subtitles.status.length > 0
             Layout.fillWidth: true
             visible: message.length > 0

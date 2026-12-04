@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sys
 from threading import Lock
-from urllib.request import Request, urlopen
+from urllib.request import Request, getproxies, urlopen
 
 
 @dataclass(frozen=True)
@@ -65,18 +65,33 @@ def models_ready(root):
 
 DIRECT_CHINESE = frozenset({'zh', 'yue'})
 LANGUAGE_ALIASES = {'jw': 'jv', 'nn': 'no'}
+HF_OFFICIAL_ENDPOINT = 'https://huggingface.co'
+HF_MIRROR_ENDPOINT = 'https://hf-mirror.com'
 
 
-def model_download_url(repository, revision, filename):
+def _has_system_proxy():
+    proxies = getproxies()
+    return any(str(proxies.get(key) or '').strip() for key in ('https', 'http', 'all'))
+
+
+def model_download_endpoints():
     endpoint = os.environ.get('HF_ENDPOINT', '').strip().rstrip('/')
-    if not endpoint.startswith(('https://', 'http://')) or any(c.isspace() for c in endpoint):
-        endpoint = 'https://huggingface.co'
-    return f'{endpoint}/{repository}/resolve/{revision}/{filename}'
+    if endpoint.startswith(('https://', 'http://')) and not any(c.isspace() for c in endpoint):
+        return (endpoint,)
+    if _has_system_proxy():
+        return (HF_OFFICIAL_ENDPOINT, HF_MIRROR_ENDPOINT)
+    return (HF_MIRROR_ENDPOINT, HF_OFFICIAL_ENDPOINT)
+
+
+def model_download_url(repository, revision, filename, endpoint=None):
+    base = (endpoint or model_download_endpoints()[0]).strip().rstrip('/')
+    return f'{base}/{repository}/resolve/{revision}/{filename}'
 
 
 def install_models(root, stopped, progress):
     total = sum(file.size for _, _, files in PACKS.values() for file in files)
     done = 0
+    endpoints = list(model_download_endpoints())
     for folder, (repository, revision, files) in PACKS.items():
         destination = root / folder
         destination.mkdir(parents=True, exist_ok=True)
@@ -84,15 +99,33 @@ def install_models(root, stopped, progress):
             check_cancel(stopped)
             path = destination / file.name
             if not has_file(path, file.size):
-                url = model_download_url(repository, revision, file.name)
-                download_file(url, path, file, stopped, lambda received: progress((done + received) / total))
+                used = download_from_endpoints(
+                    endpoints, repository, revision, path, file, stopped,
+                    lambda received: progress((done + received) / total),
+                )
+                if used != endpoints[0]:
+                    endpoints.remove(used)
+                    endpoints.insert(0, used)
             done += file.size
             progress(done / total)
 
 
-def download_file(url, path, file, stopped, progress):
+def download_from_endpoints(endpoints, repository, revision, path, file, stopped, progress):
+    last_error = None
+    for index, endpoint in enumerate(endpoints):
+        url = model_download_url(repository, revision, file.name, endpoint=endpoint)
+        attempts = 2 if index < len(endpoints) - 1 else 3
+        try:
+            download_file(url, path, file, stopped, progress, attempts=attempts)
+            return endpoint
+        except SubtitleError as error:
+            last_error = error
+    raise last_error or SubtitleError('模型下载失败。检查网络或模型目录的写入权限后重试。')
+
+
+def download_file(url, path, file, stopped, progress, attempts=3):
     temporary = path.with_suffix(path.suffix + '.part')
-    for attempt in range(3):
+    for attempt in range(attempts):
         check_cancel(stopped)
         offset = temporary.stat().st_size if temporary.is_file() else 0
         if offset >= file.size:
@@ -130,7 +163,7 @@ def download_file(url, path, file, stopped, progress):
             temporary.replace(path)
             return
         except (OSError, HTTPException) as error:
-            if attempt == 2:
+            if attempt == attempts - 1:
                 raise SubtitleError('模型下载失败。检查网络或模型目录的写入权限后重试。') from error
             stopped.wait(.5 * (attempt + 1))
 
@@ -155,7 +188,7 @@ CUDA_ERROR = 'CUDA 无法启动。请确认有 NVIDIA 显卡，并安装支持 C
 
 class SubtitleRuntime:
     def __init__(self, root):
-        self.root = root
+        self.root = Path(root)
         self.lock = Lock()
         self.download_lock = Lock()
         self.device = ''
@@ -163,6 +196,15 @@ class SubtitleRuntime:
         self.dll_directories = None
         self.cuda_libraries = []
         self.cpu_threads = min(6, max(1, (os.cpu_count() or 2) - 2))
+
+    def set_root(self, root):
+        new_root = Path(root)
+        with self.lock:
+            if new_root == self.root:
+                return
+            self.root = new_root
+            self.device = ''
+            self.whisper = self.translator = self.tokenizer = self.translator_languages = None
 
     def dependencies(self):
         with self.lock:
