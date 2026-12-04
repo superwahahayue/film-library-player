@@ -6,6 +6,9 @@ Item {
     property bool running: true
     property color ink: Theme.accent
     property real stroke: 2.2
+    readonly property real cx: width / 2
+    readonly property real cy: height / 2
+    readonly property real radius: Math.max(2, Math.min(width, height) / 2 - stroke)
     implicitWidth: 20
     implicitHeight: 20
     visible: running
@@ -13,28 +16,27 @@ Item {
     Shape {
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
-        transform: Scale { xScale: ring.width / 24; yScale: ring.height / 24 }
 
         ShapePath {
             strokeColor: "#24ffffff"
             fillColor: "transparent"
             strokeWidth: ring.stroke
-            PathAngleArc { centerX: 12; centerY: 12; radiusX: 9; radiusY: 9; startAngle: 0; sweepAngle: 360 }
+            PathAngleArc { centerX: ring.cx; centerY: ring.cy; radiusX: ring.radius; radiusY: ring.radius; startAngle: 0; sweepAngle: 360 }
         }
     }
 
     Shape {
         id: arc
         anchors.fill: parent
+        transformOrigin: Item.Center
         preferredRendererType: Shape.CurveRenderer
-        transform: Scale { xScale: ring.width / 24; yScale: ring.height / 24 }
 
         ShapePath {
             strokeColor: ring.ink
             fillColor: "transparent"
             strokeWidth: ring.stroke
             capStyle: ShapePath.RoundCap
-            PathAngleArc { centerX: 12; centerY: 12; radiusX: 9; radiusY: 9; startAngle: -90; sweepAngle: 105 }
+            PathAngleArc { centerX: ring.cx; centerY: ring.cy; radiusX: ring.radius; radiusY: ring.radius; startAngle: -90; sweepAngle: 105 }
         }
 
         RotationAnimator on rotation {

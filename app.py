@@ -808,6 +808,17 @@ class Library(QObject):
             Thread(target=self.search_queue, args=(pending, query, code, self.search_id, self.stop_search), daemon=True).start()
         return True
 
+    @Slot()
+    def clearSearch(self):
+        self.stop_search.set()
+        self.stop_search = Event()
+        self.search_id += 1
+        self._results.reset('', '')
+        self.selectFilm('')
+        self._telemetry = {'busy': False, 'done': 0, 'total': 0, 'errors': 0,
+                           'searched': False, 'code': '', 'failures': {}}
+        self.searchChanged.emit()
+
     def search_queue(self, pending, query, code, search_id, stopped):
         while not stopped.is_set():
             try:

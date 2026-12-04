@@ -295,6 +295,10 @@ ApplicationWindow {
                             leftPadding: 38
                             rightPadding: searchField.text.length > 0 ? 32 : 14
                             onAccepted: window.submitSearch()
+                            onTextChanged: {
+                                if (text.trim().length === 0 && (library.searchState.searched || library.searchState.busy))
+                                    library.clearSearch()
+                            }
                             background: Rectangle {
                                 radius: height / 2; color: Theme.panel
                                 border.width: searchField.activeFocus ? 1 : 0
@@ -309,8 +313,8 @@ ApplicationWindow {
                             MotionButton {
                                 visible: searchField.text.length > 0
                                 anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
-                                touch: 26; appearance: "quiet"; iconName: "close"; hint: "清空输入"
-                                onClicked: { searchField.clear(); searchField.forceActiveFocus() }
+                                touch: 26; appearance: "quiet"; iconName: "close"; hint: "清空搜索与结果"
+                                onClicked: { searchField.clear(); library.clearSearch(); searchField.forceActiveFocus() }
                             }
                         }
                         MotionButton { objectName: "searchButton"; touch: 40; text: "搜索"; appearance: "primary"; onClicked: window.submitSearch() }
@@ -319,6 +323,7 @@ ApplicationWindow {
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: 4
+                        spacing: 6
                         Text {
                             Layout.fillWidth: true
                             text: library.searchState.busy
@@ -328,7 +333,16 @@ ApplicationWindow {
                                     : "已启用 " + library.enabledCount + " 个片源"
                             color: Theme.subdued; font.family: Theme.family; font.pixelSize: 12; elide: Text.ElideRight
                         }
-                        SpinRing { Layout.preferredHeight: 16; Layout.preferredWidth: 16; running: library.searchState.busy }
+                        SpinRing { Layout.preferredHeight: 16; Layout.preferredWidth: 16; stroke: 1.8; running: library.searchState.busy }
+                        MotionButton {
+                            objectName: "clearSearchButton"
+                            visible: library.searchState.busy || library.searchState.searched || searchResults.count > 0
+                            touch: 24
+                            text: library.searchState.busy ? "停止" : "清空"
+                            appearance: "quiet"
+                            hint: library.searchState.busy ? "停止搜索并清空列表" : "清空当前搜索结果"
+                            onClicked: { searchField.clear(); library.clearSearch() }
+                        }
                     }
                     Rectangle {
                         Layout.fillWidth: true; Layout.preferredHeight: 2; radius: 1
