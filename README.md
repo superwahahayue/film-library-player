@@ -98,7 +98,7 @@
 
 仓库内置原生 Android 客户端工程（[android/](android/)，基于 Kotlin + Jetpack Compose + Media3 ExoPlayer），与桌面端共享品牌视觉（暗夜暖金「Y」图标）、MacCMS / JSON 片源格式及官方 [plugins/repo.json](plugins/repo.json) 仓库，并支持封面海报、剧集网格、自定义 `Referer` 硬解播放、倍速、外挂 `.srt/.vtt` 字幕与系统下载。
 
-- **云端免环境自动出包（推荐）**：已提供开箱即用的 GitHub Actions 工作流模板 [android/ci-android-apk.yml](android/ci-android-apk.yml)。在 GitHub 网页端将其添加为 `.github/workflows/android-apk.yml`（若本机 Git PAT 已勾选 `workflow` 权限也可直接移动提交），随后进入 **Actions → Build Muvio Android APK** 点击「Run workflow」，云端即可自动编译并在 **Artifacts** 提供可直接安装的 **`Muvio-android.apk`**。
+- 修改 Android 工程并推送到 `main` 后，[GitHub Actions 工作流](.github/workflows/android-apk.yml) 会自动打包。也可在 **Actions → Build Muvio Android APK** 手动运行，完成后从 **Artifacts** 下载 `Muvio-android.apk`。
 - **本机构建**（需安装 JDK 17 与 Android SDK）：
   ```powershell
   cd android
@@ -107,6 +107,8 @@
   产物位于 `android\app\build\outputs\apk\release\app-release.apk`。
 
 Android 安装时会加入普通影视接口，升级时会按地址补入缺少的默认源并保留已有设置。在「下载」页可暂停、继续和播放已完成的任务。新版下载保存在应用的离线缓存中，HLS 会保存播放清单和分片。旧版若只下载了 HLS 清单，可在下载页重新下载。
+
+横屏播放时顶部栏随播放控件收起，轻点画面即可再次显示。播放画面左侧上下滑调节亮度，右侧上下滑调节媒体音量。对支持拖动进度的视频，长按左侧连续快退，长按右侧连续快进，松手停止。退出播放页时恢复进入前的窗口亮度。
 
 ## 从源码运行
 

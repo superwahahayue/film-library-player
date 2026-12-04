@@ -2,7 +2,9 @@ package com.muvio.player.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.net.Uri
+import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -37,12 +40,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -67,7 +74,10 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    var landscape by remember { mutableStateOf(false) }
+    val window = activity?.window
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var controlsVisible by remember { mutableStateOf(true) }
+    var gestureFeedback by remember { mutableStateOf<String?>(null) }
     var speed by remember { mutableFloatStateOf(1.0f) }
     var subtitleUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -124,17 +134,39 @@ fun PlayerScreen(
     }
 
     val finish: () -> Unit = {
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         onClose(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
     }
 
     BackHandler(onBack = finish)
 
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(activity) {
+        val originalOrientation = activity?.requestedOrientation
+        val originalBrightness = window?.attributes?.screenBrightness
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            exoPlayer.release()
+            if (originalOrientation != null) activity.requestedOrientation = originalOrientation
+            if (originalBrightness != null) {
+                window.attributes = window.attributes.apply { screenBrightness = originalBrightness }
+            }
         }
+    }
+
+    DisposableEffect(window, landscape) {
+        val controller = window?.takeIf { landscape }?.let {
+            WindowCompat.getInsetsController(it, it.decorView)
+        }
+        val previousBehavior = controller?.systemBarsBehavior
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            if (controller != null && previousBehavior != null) {
+                controller.systemBarsBehavior = previousBehavior
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer.release() }
     }
 
     Box(
@@ -145,8 +177,17 @@ fun PlayerScreen(
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
-                    player = exoPlayer
                     useController = true
+                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+                        controlsVisible = visibility == View.VISIBLE
+                    })
+                    controlsVisible = isControllerFullyVisible
+                    val gestures = PlaybackTouchListener(this, window) { gestureFeedback = it }
+                    setOnTouchListener(gestures)
+                    addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(view: View) = Unit
+                        override fun onViewDetachedFromWindow(view: View) = gestures.cancel()
+                    })
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -154,12 +195,25 @@ fun PlayerScreen(
                 }
             },
             modifier = Modifier.fillMaxSize(),
+            update = { it.player = exoPlayer },
+            onRelease = { it.player = null },
         )
 
-        Row(
+        gestureFeedback?.let { feedback ->
+            Surface(
+                modifier = Modifier.align(Alignment.Center),
+                color = Color(0xD9090A0E),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(feedback, Modifier.padding(horizontal = 18.dp, vertical = 10.dp), color = MuvioColors.Text)
+            }
+        }
+
+        if (!landscape || controlsVisible) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 .background(Color(0x99090A0E))
                 .padding(horizontal = 8.dp, vertical = 6.dp)
                 .align(Alignment.TopCenter),
@@ -212,11 +266,10 @@ fun PlayerScreen(
                 }
             }
             IconButton(onClick = {
-                landscape = !landscape
                 activity?.requestedOrientation = if (landscape) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 } else {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
             }) {
                 Icon(Icons.Default.ScreenRotation, contentDescription = "横竖屏切换", tint = MuvioColors.Text)
