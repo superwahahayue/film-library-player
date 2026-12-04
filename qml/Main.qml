@@ -8,7 +8,7 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: window
     objectName: "filmWindow"
-    title: "片库播放器"
+    title: "幕影 · Muvio"
     visible: true
     width: Math.min(1300, Screen.desktopAvailableWidth - 44)
     height: Math.min(820, Screen.desktopAvailableHeight - 55)
@@ -212,17 +212,31 @@ ApplicationWindow {
                 anchors.leftMargin: 20
                 anchors.rightMargin: 0
                 spacing: 8
-                Rectangle {
-                    Layout.preferredWidth: 30; Layout.preferredHeight: 30; radius: 15
-                    color: Theme.accent
-                    Glyph { anchors.centerIn: parent; width: 16; height: 16; name: "play"; ink: Theme.accentInk }
+                Image {
+                    Layout.preferredWidth: 32; Layout.preferredHeight: 32
+                    source: library.logoUrl
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
                 }
-                Text {
-                    text: "片库播放器"
-                    color: Theme.text
-                    font.family: Theme.family
-                    font.pixelSize: 15
-                    font.weight: Font.DemiBold
+                RowLayout {
+                    spacing: 6
+                    Text {
+                        text: "幕影"
+                        color: Theme.text
+                        font.family: Theme.family
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: "Muvio"
+                        color: Theme.subdued
+                        font.family: Theme.family
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        font.letterSpacing: 0.6
+                        Layout.alignment: Qt.AlignVCenter
+                    }
                 }
                 Item { Layout.fillWidth: true }
                 MotionButton { objectName: "manageSources"; touch: 34; text: "片源管理"; iconName: "layers"; appearance: "quiet"; onClicked: sourceSheet.open() }

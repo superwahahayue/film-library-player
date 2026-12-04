@@ -1,5 +1,5 @@
 {
-  "name": "片库播放器官方插件仓库",
+  "name": "幕影 (Muvio) 官方插件仓库",
   "description": "官方维护的片源插件清单，支持一键热安装与更新（无需重打包 EXE）。",
   "version": 1,
   "plugins": [

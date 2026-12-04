@@ -9,7 +9,7 @@ ssl_spec = find_spec('_ssl')
 ssl_directory = Path(ssl_spec.origin).parent if ssl_spec and ssl_spec.origin else None
 ssl_binaries = [(str(dll), '.') for dll in ssl_directory.glob('lib*-3*.dll')
                 if dll.name.startswith(('libssl-', 'libcrypto-'))] if (sys.platform == 'win32' and ssl_directory) else []
-assets = [('qml', 'qml'), ('plugins', 'plugins'), ('cover.png', '.'), ('icon.ico', '.'), ('sources.json', '.')]
+assets = [('qml', 'qml'), ('plugins', 'plugins'), ('cover.png', '.'), ('logo.png', '.'), ('icon.ico', '.'), ('sources.json', '.')]
 # Codex's Python SSLContext loads this trust policy beside ssl.py.
 trust_policy = Path(ssl.__file__).with_name('codex-rejected-cas.pem')
 tls_assets = [(str(trust_policy), '.')] if trust_policy.is_file() else []
@@ -28,7 +28,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='FilmLibrary',
+    name='Muvio',
     console=False,
     upx=False,
     icon=str(project / 'icon.ico'),

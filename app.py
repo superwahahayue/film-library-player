@@ -479,6 +479,10 @@ class Library(QObject):
     def coverUrl(self):
         return QUrl.fromLocalFile(str(HERE / 'cover.png')).toString()
 
+    @Property(str, constant=True)
+    def logoUrl(self):
+        return QUrl.fromLocalFile(str(HERE / 'logo.png')).toString()
+
     def show_feedback(self, text):
         self._source_feedback = text
         self.sourceFeedbackChanged.emit()
@@ -1788,7 +1792,7 @@ def create_engine(application, settings_path=DATA):
 
 def main():
     application = QGuiApplication(sys.argv)
-    application.setApplicationName('片库播放器')
+    application.setApplicationName('幕影 Muvio')
     application.setWindowIcon(QIcon(str(HERE / 'icon.ico')))
     engine, library = create_engine(application)
     return application.exec()

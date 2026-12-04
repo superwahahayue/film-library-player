@@ -1,8 +1,8 @@
-# 片库播放器
+# 幕影 · Muvio
 
-支持自定义片源、跨源搜索、内置网页番号站内播放、同集自动换源与本地离线 AI 中文字幕的 Windows 桌面播放器。界面使用 Qt Quick Controls 构建，视频由 FFmpeg（PyAV）解码，音频通过 Windows 原生音频接口输出。
+支持自定义片源、跨源搜索、内置网页番号站内播放、视频离线下载、同集自动换源与本地离线 AI 中文字幕的 Windows 桌面播放器。界面使用 Qt Quick Controls 构建，视频由 FFmpeg（PyAV）解码，音频通过 Windows 原生音频接口输出。
 
-![片库播放器界面](preview.png)
+![幕影 Muvio 界面](preview.png)
 
 ## 快速使用
 
@@ -118,13 +118,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm FilmLibrary.spec
 ```
 
-也可直接双击 [build.cmd](build.cmd) 打包；构建完成后运行 `dist\FilmLibrary.exe` 或 [start.cmd](start.cmd) 即可使用（成品无需安装 Python）。
+也可直接双击 [build.cmd](build.cmd) 打包；构建完成后运行 `dist\Muvio.exe` 或 [start.cmd](start.cmd) 即可使用（成品无需安装 Python）。
 
 ### 打包与分发注意事项
 
 - **先同步依赖再打包**：拉取更新后务必先执行 `pip install -r requirements.txt`，确保 `beautifulsoup4`、`ctranslate2`、`faster-whisper`、`sentencepiece` 等依赖齐全，否则打包后会在启动或调用网页检索/字幕时缺少模块。
-- **关闭运行中的程序**：重新打包前请先关闭正在运行的 `FilmLibrary.exe`，避免输出文件被占用导致覆盖失败。
-- **打包后独立实测**：仅在源码环境验证无法暴露便携包缺失 DLL、QML 插件或 OpenSSL 证书策略文件（如 `codex-rejected-cas.pem`）的问题；打包完成后应直接运行 `dist\FilmLibrary.exe` 检查一次搜索与播放。
-- **体积、启动耗时与便携目录**：单文件 EXE 约 200 MB，首次启动解压运行时需数秒属正常现象。985 MB 字幕模型不打进 EXE；跨机离线分发时，可将完整的 `subtitle-models` 目录（以及可选的 CUDA 12 / cuDNN 9 `cuda` 目录）放在 `FilmLibrary.exe` 同级目录。
+- **关闭运行中的程序**：重新打包前请先关闭正在运行的 `Muvio.exe`（或旧版 `FilmLibrary.exe`），避免输出文件被占用导致覆盖失败。
+- **打包后独立实测**：仅在源码环境验证无法暴露便携包缺失 DLL、QML 插件或 OpenSSL 证书策略文件（如 `codex-rejected-cas.pem`）的问题；打包完成后应直接运行 `dist\Muvio.exe` 检查一次搜索与播放。
+- **体积、启动耗时与便携目录**：单文件 EXE 约 200 MB，首次启动解压运行时需数秒属正常现象。985 MB 字幕模型不打进 EXE；跨机离线分发时，可将完整的 `subtitle-models` 目录（以及可选的 CUDA 12 / cuDNN 9 `cuda` 目录）放在 `Muvio.exe` 同级目录。
 
-本机配置文件位于 `%LOCALAPPDATA%\FilmLibrary\settings.json`。
+本机配置文件位于 `%LOCALAPPDATA%\FilmLibrary\settings.json`（保留原目录，升级不丢失片源、记录与已下载模型）。
