@@ -5,9 +5,12 @@ import json
 import re
 import unicodedata
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.request import Request, build_opener
 import xml.etree.ElementTree as ET
+
+from web_catalog import SITES
+from web_playback import resolve_media
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,12 @@ class Film:
     description: str
     lines: tuple
     code: str = ''
+    page_url: str = ''
+    stream_referers: tuple = ()
+
+
+WEB_SITES = {site.origin + '/': site for site in SITES}
+WEB_SOURCES = tuple(Source(site.name, url, 'web') for url, site in WEB_SITES.items())
 
 
 def http_url(value):
@@ -103,7 +112,8 @@ def import_sources(raw, existing=()):
         url = http_url(entry.get('url') or entry.get('api') or entry.get('endpoint'))
         kind = entry.get('kind', 'maccms')
         detail_url = http_url(entry.get('detail_url'))
-        if (not url or kind not in ('maccms', 'json') or
+        if (not url or kind not in ('maccms', 'json', 'web') or
+                (kind == 'web' and url not in WEB_SITES) or
                 (entry.get('detail_url') and (not detail_url or kind != 'json'))):
             invalid += 1
         elif url in seen:
@@ -142,31 +152,47 @@ def parse_payload(body):
     raise ValueError('接口未返回片库 JSON 或 XML。')
 
 
-def fetch_body(endpoint, *, fresh=False, **params):
+def fetch_body(endpoint, *, fresh=False, accept=None, **params):
     parts = urlsplit(endpoint)
     query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key not in params]
     url = urlunsplit(parts._replace(query=urlencode(query + list(params.items()))))
-    headers = {'Accept': 'application/json, application/xml, text/xml, */*', 'User-Agent': 'FilmLibrary/1.0'}
+    headers = {'Accept': accept or 'application/json, application/xml, text/xml, */*', 'User-Agent': 'FilmLibrary/1.0'}
     if fresh:
         headers['Cache-Control'] = 'no-cache'
     request = Request(url, headers=headers)
     try:
-        with urlopen(request, timeout=6) as response:
+        with build_opener().open(request, timeout=6) as response:
             body = response.read(2_000_001)
         if len(body) > 2_000_000:
             raise ValueError('接口响应超过 2 MB。')
         return body
     except HTTPError as error:
+        if error.headers.get('cf-mitigated') == 'challenge':
+            raise ValueError('站点要求浏览器验证（HTTP 403）。') from error
         raise ValueError(f'HTTP {error.code}') from error
     except (URLError, TimeoutError, OSError) as error:
-        raise ValueError('连接失败或超时。') from error
+        reason = error.reason if isinstance(error, URLError) else error
+        if isinstance(reason, TimeoutError):
+            raise ValueError('连接超时。') from error
+        raise ValueError(f'连接失败（{reason}）。') from error
 
 
 def fetch_items(source, *, fresh=False, **params):
-    try:
-        return parse_payload(fetch_body(source.url, fresh=fresh, **params))
-    except (ET.ParseError, UnicodeError, json.JSONDecodeError) as error:
-        raise ValueError('片库数据格式有误。') from error
+    parts = urlsplit(source.url)
+    endpoints = [source.url]
+    if parts.scheme == 'http' and parts.port is None:
+        endpoints.append(urlunsplit(parts._replace(scheme='https')))
+    for endpoint in endpoints:
+        try:
+            return parse_payload(fetch_body(endpoint, fresh=fresh, **params))
+        except (ET.ParseError, UnicodeError, json.JSONDecodeError) as error:
+            failure = ValueError('片库数据格式有误。')
+            failure.__cause__ = error
+        except ValueError as error:
+            failure = error
+        if endpoint == source.url:
+            first_failure = failure
+    raise first_failure
 
 
 def fetch_json(endpoint, *, fresh=False, **params):
@@ -356,7 +382,48 @@ class JsonProvider:
         return f'搜索接口可读取（测试返回 {len(cls.search_page(source, "ABC-123"))} 条）'
 
 
-PROVIDERS = {'maccms': MacCMSProvider, 'json': JsonProvider}
+class WebProvider:
+    @staticmethod
+    def search_pages(source, query):
+        site = WEB_SITES[source.url]
+        seen = set()
+        new_results = True
+
+        def load(page):
+            nonlocal new_results
+            endpoint = site.endpoint(query, page)
+            body = fetch_body(endpoint, accept='text/html, application/json')
+            films = []
+            hostname = urlsplit(endpoint).hostname.removeprefix('www.')
+            for title, href in site.results(body):
+                url = http_url(urljoin(endpoint, href)) if href else ''
+                if not url or url in seen or urlsplit(url).hostname.removeprefix('www.') != hostname:
+                    continue
+                seen.add(url)
+                slug = unquote(urlsplit(url).path).rstrip('/').rsplit('/', 1)[-1]
+                codes = tuple(dict.fromkeys((*title_codes(title), *title_codes(slug))))
+                films.append(Film(source, url, title, '', '', '网页检索', '', (),
+                                  codes[0] if len(codes) == 1 else '', url))
+            new_results = bool(films)
+            return films
+
+        for page in range(1, site.pages + 1):
+            if not new_results:
+                break
+            new_results = False
+            yield lambda page=page: load(page)
+
+    @staticmethod
+    def probe(source):
+        load = next(WebProvider.search_pages(source, 'ABC-123'))
+        return f'搜索页面可读取（测试返回 {len(load())} 条）'
+
+    @staticmethod
+    def detail_pages(film, refresh):
+        return ()
+
+
+PROVIDERS = {'maccms': MacCMSProvider, 'json': JsonProvider, 'web': WebProvider}
 
 
 def probe_source(source):
@@ -387,14 +454,20 @@ def search(source, query, *, code=None, stopped=None):
                 matches = [film for film in films if film.title and query_key in title_key(film.title)]
             if matches:
                 return matches[:40]
-        if not succeeded and last_error:
-            raise last_error
+    if not succeeded and last_error:
+        raise last_error
     return []
 
 
 def details(film, *, refresh=False):
     if film.lines and not refresh:
         return film
+    if film.page_url and film.source.kind == 'web':
+        site = WEB_SITES[film.source.url]
+        streams = resolve_media(site.name, film.page_url)
+        lines = tuple((stream.label or f'线路 {number}', (('正片', stream.url),))
+                      for number, stream in enumerate(streams, 1))
+        return replace(film, lines=lines, stream_referers=tuple((s.url, s.referer) for s in streams))
     if not film.id:
         raise ValueError('该条目缺少影片 ID 和播放地址。')
     for load in PROVIDERS[film.source.kind].detail_pages(film, refresh):

@@ -152,11 +152,12 @@ def align_cues(rows, offset, start, end):
 
 
 class SubtitleSession:
-    def __init__(self, runtime, cache, address, local, key, position, mode, language, post):
+    def __init__(self, runtime, cache, address, local, key, position, mode, language, post, referer=''):
         self.runtime = runtime
         self.cache = cache
         self.address = address
         self.local = local
+        self.referer = referer
         self.key = key
         self.position = position
         self.start_index = max(0, math.floor(position / BLOCK_SECONDS))
@@ -218,7 +219,7 @@ class SubtitleSession:
                 if block is None:
                     if container is None:
                         self.send('status', '正在读取当前视频的音轨…')
-                        container = open_media(self.address, self.local)
+                        container = open_media(self.address, self.local, self.referer)
                         audio = AudioReader(container, start, self.stopped)
                     offset, samples, end, final = audio.read(index)
                     if end <= start:

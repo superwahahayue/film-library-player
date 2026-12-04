@@ -13,13 +13,13 @@ from tempfile import NamedTemporaryFile
 from threading import Event, Thread
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication, QIcon, QImage
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QImage
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from catalog import (
-    Film, details, episode_identity, fetch_manifest, http_url, import_sources,
+    Film, WEB_SOURCES, details, episode_identity, fetch_manifest, http_url, import_sources,
     is_direct_media, normalize_code, probe_source, search, title_key,
 )
 from playback import Playback
@@ -166,6 +166,10 @@ class Library(QObject):
         self.settings_path = settings_path
         self.store = load_data(settings_path)
         self._sources, _, _ = import_sources(json.dumps(self.store.get('sources', [])))
+        if not self.store.get('web_search_sources_added'):
+            existing_urls = {source.url for source in self._sources}
+            self._sources.extend(source for source in WEB_SOURCES if source.url not in existing_urls)
+            self.store['web_search_sources_added'] = True
         old_disabled = self.store.get('disabled')
         self.disabled = {value for value in old_disabled if isinstance(value, str)} if isinstance(old_disabled, list) else set()
         old_history = self.store.get('history')
@@ -174,7 +178,7 @@ class Library(QObject):
         self._volume = max(0, min(100, old_volume)) if isinstance(old_volume, int) else 75
         self._source_feedback = ''
         self._manifest_busy = False
-        self._telemetry = {'busy': False, 'done': 0, 'total': 0, 'errors': 0, 'searched': False, 'code': ''}
+        self._telemetry = {'busy': False, 'done': 0, 'total': 0, 'errors': 0, 'searched': False, 'code': '', 'failures': {}}
         self._results = ResultsModel(self)
         self.search_id = 0
         self.stop_search = Event()
@@ -257,7 +261,8 @@ class Library(QObject):
                 'providers': [item.source.name for item in group], 'sourceIndex': self.source_index,
                 'lines': [name for name, _ in self.lines], 'lineIndex': self.line_index,
                 'episodes': [name for name, _ in episodes], 'episodeIndex': self.episode_index,
-                'pending': self.detail_pending, 'status': self.detail_status}
+                'pending': self.detail_pending, 'status': self.detail_status,
+                'pageUrl': film.page_url if film else ''}
 
     @Property('QVariantMap', notify=mediaChanged)
     def media(self):
@@ -376,7 +381,10 @@ class Library(QObject):
             return False
         if mode == 'auto' and not query.isupper() and any(char.isspace() for char in query) and not code.startswith('FC2-PPV-'):
             code = ''
-        active = [source for source in self._sources if source.url not in self.disabled]
+        active = [source for source in self._sources
+                  if source.url not in self.disabled and (code or source.kind != 'web')]
+        if code:
+            active.sort(key=lambda source: source.kind != 'web')
         if not active:
             self.notice.emit('请先启用至少一个片源。')
             return False
@@ -386,7 +394,7 @@ class Library(QObject):
         self._results.reset(query, code)
         self.selectFilm('')
         self._telemetry = {'busy': True, 'done': 0, 'total': len(active), 'errors': 0,
-                           'searched': True, 'code': self._results.code}
+                           'searched': True, 'code': self._results.code, 'failures': {}}
         self.searchChanged.emit()
         pending = SimpleQueue()
         for source in active:
@@ -402,19 +410,21 @@ class Library(QObject):
             except Empty:
                 return
             try:
-                films, error = search(source, query, code=code, stopped=stopped), False
-            except (OSError, ValueError):
-                films, error = [], True
-            self.mailbox.put(('results', (search_id, films, error)))
+                films, error = search(source, query, code=code, stopped=stopped), ''
+            except (OSError, ValueError) as failure:
+                films, error = [], str(failure)
+            self.mailbox.put(('results', (search_id, source.url, films, error)))
 
-    def accept_results(self, search_id, films, error):
+    def accept_results(self, search_id, source_url, films, error):
         if search_id != self.search_id:
             return
         for film in films:
             self._results.add(film)
         state = self._telemetry
         state['done'] += 1
-        state['errors'] += int(error)
+        if error:
+            state['errors'] += 1
+            state['failures'][source_url] = error
         state['busy'] = state['done'] < state['total']
         self.searchChanged.emit()
         if self.selected_key:
@@ -423,7 +433,9 @@ class Library(QObject):
     @Slot(str)
     def selectFilm(self, key):
         self.selected_key = key if key in self._results.groups else ''
-        self.selectSource(0 if self.selected_key else -1)
+        group = self._results.groups.get(self.selected_key, [])
+        preferred = next((index for index, film in enumerate(group) if not film.page_url), 0)
+        self.selectSource(preferred if group else -1)
 
     @Slot(int)
     def selectSource(self, index):
@@ -442,6 +454,12 @@ class Library(QObject):
             self.detail_pending = True
             Thread(target=self.load_detail, args=(self.detail_id, self.film), daemon=True).start()
         self.selectionChanged.emit()
+
+    @Slot()
+    def openSourcePage(self):
+        if self.film and self.film.page_url:
+            if not QDesktopServices.openUrl(QUrl(self.film.page_url)):
+                self.notice.emit('无法打开来源网页。')
 
     def load_detail(self, detail_id, film):
         try:
@@ -515,7 +533,8 @@ class Library(QObject):
         initial = self.history.get(key, 0) if not restart else 0
         if recovery:
             initial = recovery.position
-        self.player = Playback(address, start=initial, volume=self._volume, local=local)
+        referer = dict(route.film.stream_referers).get(address, '') if route else ''
+        self.player = Playback(address, start=initial, volume=self._volume, local=local, referer=referer)
         self.state = 'loading'
         self.playback_message = f'正在尝试 {route.film.source.name} 的同一集…' if recovery else ''
         self._frame_url = ''
@@ -613,7 +632,8 @@ class Library(QObject):
         media = self.playing
         session = SubtitleSession(self.subtitle_runtime, self.subtitle_cache, media['address'], media['local'],
                                   media['key'], position, self.subtitle_mode, self.subtitle_language,
-                                  lambda *event: self.mailbox.put(('subtitle', event)))
+                                  lambda *event: self.mailbox.put(('subtitle', event)),
+                                  referer=self.player.referer if self.player else '')
         self.subtitle_session = session
         self.update_caption(position)
         self.subtitlesChanged.emit()

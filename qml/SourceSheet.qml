@@ -204,7 +204,7 @@ Popup {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: (sourceRow.modelData.kind === "json" ? "JSON 扩展  ·  " : "") + sourceRow.modelData.url
+                                    text: (sourceRow.modelData.kind === "web" ? "番号检索  ·  " : sourceRow.modelData.kind === "json" ? "JSON 扩展  ·  " : "") + (library.searchState.failures[sourceRow.modelData.url] || sourceRow.modelData.url)
                                     color: Theme.subdued
                                     font.pixelSize: 11; elide: Text.ElideMiddle
                                 }

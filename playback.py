@@ -7,14 +7,62 @@ from pathlib import Path
 from queue import Empty, Full, Queue, SimpleQueue
 from threading import Event, Thread
 import time
+from urllib.parse import urlsplit
+from urllib.request import getproxies, proxy_bypass
+
+from hls_relay import HlsRelay, is_surrit
+from web_playback import USER_AGENT
 
 import av
 
 
-def open_media(address, local):
+class MediaHandle:
+    def __init__(self, container, relay=None):
+        self._container = container
+        self._relay = relay
+
+    def __getattr__(self, name):
+        return getattr(self._container, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def close(self):
+        try:
+            self._container.close()
+        finally:
+            if self._relay:
+                self._relay.close()
+                self._relay = None
+
+
+def open_media(address, local, referer=''):
+    relay = None
     protocols = 'file,crypto,data' if local else 'http,https,httpproxy,tcp,tls,crypto'
     address = str(Path(address).resolve()) if local else address
-    return av.open(address, timeout=(15.0, 8.0), options={'protocol_whitelist': protocols})
+    options = {'protocol_whitelist': protocols}
+    if referer and is_surrit(address) and urlsplit(address).path.lower().endswith('.m3u8'):
+        relay = HlsRelay(referer)
+        address = relay.link(address)
+        options.update(allowed_extensions='ALL', extension_picky='0', http_proxy='')
+    elif referer:
+        page = urlsplit(referer)
+        options.update(user_agent=USER_AGENT, referer=referer,
+                       headers=f'Origin: {page.scheme}://{page.netloc}\r\n')
+        media_url = urlsplit(address)
+        proxy = getproxies().get(media_url.scheme)
+        if proxy and not proxy_bypass(media_url.netloc):
+            options['http_proxy'] = proxy
+    try:
+        container = av.open(address, timeout=(15.0, 8.0), options=options)
+    except Exception:
+        if relay:
+            relay.close()
+        raise
+    return MediaHandle(container, relay)
 
 
 class WaveFormat(c.Structure):
@@ -81,11 +129,12 @@ class AudioOutput:
 
 
 class Playback:
-    def __init__(self, address, start=0, volume=75, local=False):
+    def __init__(self, address, start=0, volume=75, local=False, referer=''):
         self.address = address
         self.start_at = start
         self.volume = volume
         self.local = local
+        self.referer = referer
         self.events = SimpleQueue()
         self.frames = Queue(maxsize=1)
         self.commands = SimpleQueue()
@@ -102,7 +151,7 @@ class Playback:
     def run(self):
         audio = None
         try:
-            with open_media(self.address, self.local) as media:
+            with open_media(self.address, self.local, self.referer) as media:
                 if self.stopped.is_set():
                     return
                 video = next(iter(media.streams.video), None)
