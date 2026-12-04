@@ -5,9 +5,10 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 project = Path(SPECPATH)
-ssl_directory = Path(find_spec('_ssl').origin).parent
+ssl_spec = find_spec('_ssl')
+ssl_directory = Path(ssl_spec.origin).parent if ssl_spec and ssl_spec.origin else None
 ssl_binaries = [(str(dll), '.') for dll in ssl_directory.glob('lib*-3*.dll')
-                if dll.name.startswith(('libssl-', 'libcrypto-'))] if sys.platform == 'win32' else []
+                if dll.name.startswith(('libssl-', 'libcrypto-'))] if (sys.platform == 'win32' and ssl_directory) else []
 assets = [('qml', 'qml'), ('cover.png', '.'), ('icon.ico', '.'), ('sources.json', '.')]
 # Codex's Python SSLContext loads this trust policy beside ssl.py.
 trust_policy = Path(ssl.__file__).with_name('codex-rejected-cas.pem')

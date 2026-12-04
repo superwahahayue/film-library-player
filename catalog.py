@@ -1,6 +1,7 @@
 """Import source configurations and query catalog providers."""
 
 from dataclasses import dataclass, replace
+from http.client import HTTPException
 import json
 import re
 import unicodedata
@@ -10,7 +11,7 @@ from urllib.request import Request, build_opener
 import xml.etree.ElementTree as ET
 
 from web_catalog import SITES
-from web_playback import resolve_media
+from web_playback import USER_AGENT, resolve_media
 
 
 @dataclass(frozen=True)
@@ -152,11 +153,16 @@ def parse_payload(body):
     raise ValueError('接口未返回片库 JSON 或 XML。')
 
 
-def fetch_body(endpoint, *, fresh=False, accept=None, **params):
+def fetch_body(endpoint, *, fresh=False, accept=None, user_agent=None, **params):
     parts = urlsplit(endpoint)
     query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key not in params]
     url = urlunsplit(parts._replace(query=urlencode(query + list(params.items()))))
-    headers = {'Accept': accept or 'application/json, application/xml, text/xml, */*', 'User-Agent': 'FilmLibrary/1.0'}
+    headers = {
+        'Accept': accept or 'application/json, application/xml, text/xml, */*',
+        'User-Agent': user_agent or 'FilmLibrary/1.0',
+    }
+    if user_agent:
+        headers['Accept-Language'] = 'zh-CN,zh;q=0.9,en;q=0.8'
     if fresh:
         headers['Cache-Control'] = 'no-cache'
     request = Request(url, headers=headers)
@@ -170,7 +176,7 @@ def fetch_body(endpoint, *, fresh=False, accept=None, **params):
         if error.headers.get('cf-mitigated') == 'challenge':
             raise ValueError('站点要求浏览器验证（HTTP 403）。') from error
         raise ValueError(f'HTTP {error.code}') from error
-    except (URLError, TimeoutError, OSError) as error:
+    except (URLError, TimeoutError, OSError, HTTPException) as error:
         reason = error.reason if isinstance(error, URLError) else error
         if isinstance(reason, TimeoutError):
             raise ValueError('连接超时。') from error
@@ -392,12 +398,16 @@ class WebProvider:
         def load(page):
             nonlocal new_results
             endpoint = site.endpoint(query, page)
-            body = fetch_body(endpoint, accept='text/html, application/json')
+            body = fetch_body(endpoint, accept='text/html, application/json, */*;q=0.8', user_agent=USER_AGENT)
             films = []
-            hostname = urlsplit(endpoint).hostname.removeprefix('www.')
+            allowed_hosts = {
+                (urlsplit(endpoint).hostname or '').removeprefix('www.'),
+                (urlsplit(site.origin).hostname or '').removeprefix('www.'),
+            }
             for title, href in site.results(body):
                 url = http_url(urljoin(endpoint, href)) if href else ''
-                if not url or url in seen or urlsplit(url).hostname.removeprefix('www.') != hostname:
+                host = (urlsplit(url).hostname or '').removeprefix('www.') if url else ''
+                if not url or url in seen or host not in allowed_hosts:
                     continue
                 seen.add(url)
                 slug = unquote(urlsplit(url).path).rstrip('/').rsplit('/', 1)[-1]
@@ -454,17 +464,17 @@ def search(source, query, *, code=None, stopped=None):
                 matches = [film for film in films if film.title and query_key in title_key(film.title)]
             if matches:
                 return matches[:40]
-    if not succeeded and last_error:
-        raise last_error
+        if not succeeded and last_error:
+            raise last_error
     return []
 
 
-def details(film, *, refresh=False):
+def details(film, *, refresh=False, stopped=None):
     if film.lines and not refresh:
         return film
     if film.page_url and film.source.kind == 'web':
         site = WEB_SITES[film.source.url]
-        streams = resolve_media(site.name, film.page_url)
+        streams = resolve_media(site.name, film.page_url, stopped=stopped)
         lines = tuple((stream.label or f'线路 {number}', (('正片', stream.url),))
                       for number, stream in enumerate(streams, 1))
         return replace(film, lines=lines, stream_referers=tuple((s.url, s.referer) for s in streams))

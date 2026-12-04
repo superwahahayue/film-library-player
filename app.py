@@ -183,6 +183,7 @@ class Library(QObject):
         self.search_id = 0
         self.stop_search = Event()
         self.detail_id = 0
+        self.stop_detail = Event()
         self.selected_key = ''
         self.source_index = -1
         self.line_index = -1
@@ -413,6 +414,8 @@ class Library(QObject):
                 films, error = search(source, query, code=code, stopped=stopped), ''
             except (OSError, ValueError) as failure:
                 films, error = [], str(failure)
+            except Exception:
+                films, error = [], '片源查询遇到异常。'
             self.mailbox.put(('results', (search_id, source.url, films, error)))
 
     def accept_results(self, search_id, source_url, films, error):
@@ -440,6 +443,8 @@ class Library(QObject):
     @Slot(int)
     def selectSource(self, index):
         group = self._results.groups.get(self.selected_key, [])
+        self.stop_detail.set()
+        self.stop_detail = Event()
         self.detail_id += 1
         self.source_index = index if 0 <= index < len(group) else -1
         self.film = group[index] if self.source_index >= 0 else None
@@ -452,7 +457,7 @@ class Library(QObject):
                 self.accept_detail(self.detail_id, self.film, '')
                 return
             self.detail_pending = True
-            Thread(target=self.load_detail, args=(self.detail_id, self.film), daemon=True).start()
+            Thread(target=self.load_detail, args=(self.detail_id, self.film, self.stop_detail), daemon=True).start()
         self.selectionChanged.emit()
 
     @Slot()
@@ -461,11 +466,17 @@ class Library(QObject):
             if not QDesktopServices.openUrl(QUrl(self.film.page_url)):
                 self.notice.emit('无法打开来源网页。')
 
-    def load_detail(self, detail_id, film):
+    def load_detail(self, detail_id, film, stopped):
         try:
-            self.mailbox.put(('detail', (detail_id, details(film), '')))
+            updated = details(film, stopped=stopped)
+            if not stopped.is_set():
+                self.mailbox.put(('detail', (detail_id, updated, '')))
         except (ValueError, OSError) as error:
-            self.mailbox.put(('detail', (detail_id, None, str(error))))
+            if not stopped.is_set():
+                self.mailbox.put(('detail', (detail_id, None, str(error))))
+        except Exception:
+            if not stopped.is_set():
+                self.mailbox.put(('detail', (detail_id, None, '获取播放线路时遇到异常。')))
 
     def accept_detail(self, detail_id, film, error):
         if detail_id != self.detail_id:
@@ -929,6 +940,7 @@ class Library(QObject):
 
     def shutdown(self):
         self.stop_search.set()
+        self.stop_detail.set()
         self.reset_subtitles()
         if self.player:
             self.remember()

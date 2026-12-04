@@ -78,14 +78,37 @@ Popup {
                 }
             }
         }
-        Text {
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: library.subtitles.status
+        Rectangle {
+            id: statusBox
+            readonly property string message: library.subtitles.status
                   ? (library.subtitles.device ? library.subtitles.device + " · " : "") + library.subtitles.status
-                  : library.subtitles.modelsReady ? "" : "首次生成需下载约 985 MB 的模型，音频在本机处理。"
-            color: library.subtitles.error ? Theme.danger : Theme.muted
-            font.family: Theme.family; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                  : library.subtitles.modelsReady ? "" : "首次生成需下载约 985 MB 的模型，音频全程在本机处理。"
+            readonly property bool ready: !library.subtitles.error && !library.subtitles.busy && library.subtitles.active && library.subtitles.status.length > 0
+            Layout.fillWidth: true
+            visible: message.length > 0
+            implicitHeight: statusRow.implicitHeight + 16
+            radius: Theme.radiusSm
+            color: library.subtitles.error ? "#1eff9b8e" : ready ? Theme.okSoft : Theme.canvas
+            RowLayout {
+                id: statusRow
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.topMargin: 8
+                anchors.bottomMargin: 8
+                spacing: 8
+                Rectangle {
+                    Layout.preferredWidth: 6; Layout.preferredHeight: 6; radius: 3
+                    Layout.alignment: Qt.AlignVCenter
+                    color: library.subtitles.error ? Theme.danger : statusBox.ready ? Theme.ok : Theme.accent
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: statusBox.message
+                    color: library.subtitles.error ? Theme.danger : statusBox.ready ? Theme.ok : Theme.muted
+                    font.family: Theme.family; font.pixelSize: 12; lineHeight: 1.4; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                }
+            }
         }
         RowLayout {
             Layout.fillWidth: true

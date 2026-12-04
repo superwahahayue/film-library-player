@@ -10,7 +10,10 @@ Popup {
         const needle = filterText.trim().toLowerCase()
         if (!needle) return library.sources
         return library.sources.filter(function(source) {
-            return source.name.toLowerCase().includes(needle) || source.url.toLowerCase().includes(needle)
+            const tag = source.kind === "web" ? "番号检索 web" : source.kind === "json" ? "json 扩展" : "maccms"
+            return source.name.toLowerCase().includes(needle)
+                || source.url.toLowerCase().includes(needle)
+                || tag.includes(needle)
         })
     }
     readonly property var picks: selectedUrls.map(function(url) {
@@ -121,7 +124,7 @@ Popup {
                     color: Theme.text
                     selectionColor: Theme.selected
                     selectedTextColor: Theme.text
-                    placeholderText: "筛选片源名称或接口地址…"
+                    placeholderText: "筛选片源名称、类型或接口地址…"
                     placeholderTextColor: Theme.subdued
                     selectByMouse: true
                     leftPadding: 34
@@ -173,6 +176,7 @@ Popup {
                         id: sourceRow
                         required property var modelData
                         readonly property bool selected: sheet.selectedUrls.includes(modelData.url)
+                        readonly property string failureText: (library.searchState.failures && library.searchState.failures[modelData.url]) || ""
                         width: ListView.view.width - 8
                         implicitHeight: 50
                         leftPadding: 10; rightPadding: 10
@@ -204,9 +208,10 @@ Popup {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: (sourceRow.modelData.kind === "web" ? "番号检索  ·  " : sourceRow.modelData.kind === "json" ? "JSON 扩展  ·  " : "") + (library.searchState.failures[sourceRow.modelData.url] || sourceRow.modelData.url)
-                                    color: Theme.subdued
-                                    font.pixelSize: 11; elide: Text.ElideMiddle
+                                    text: (sourceRow.modelData.kind === "web" ? "番号检索  ·  " : sourceRow.modelData.kind === "json" ? "JSON 扩展  ·  " : "") + (sourceRow.failureText || sourceRow.modelData.url)
+                                    color: sourceRow.failureText ? Theme.danger : Theme.subdued
+                                    font.family: Theme.family
+                                    font.pixelSize: 11; elide: sourceRow.failureText ? Text.ElideRight : Text.ElideMiddle
                                 }
                             }
                             Rectangle {
@@ -281,7 +286,7 @@ Popup {
                     padding: 12
                     color: Theme.text
                     placeholderTextColor: Theme.subdued
-                    placeholderText: "粘贴片源 JSON、清单链接或「名称|接口地址」"
+                    placeholderText: "粘贴片源 JSON、清单链接，或每行一个「名称|接口地址」"
                     font.family: Theme.family
                     font.pixelSize: 12
                     selectByMouse: true

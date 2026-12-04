@@ -1,12 +1,13 @@
 """Relay a single CDN's HLS resources to FFmpeg through the app's HTTP client."""
 
 from hashlib import sha256
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import PurePosixPath
 import re
 from secrets import token_urlsafe
 from shutil import copyfileobj
-from threading import Thread
+from threading import Lock, Thread
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -28,13 +29,21 @@ class CDNRedirect(HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, msg, headers, newurl)
 
 
+class _RelayServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
+    allow_reuse_address = True
+
+
 class HlsRelay:
     def __init__(self, referer):
         self.token = token_urlsafe(20)
         self.urls = {}
+        self.lock = Lock()
         self.referer = referer
         page = urlsplit(referer)
         self.origin = f'{page.scheme}://{page.netloc}'
+        self.opener = build_opener(CDNRedirect())
         relay = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -44,7 +53,7 @@ class HlsRelay:
             def do_GET(self):
                 relay.serve(self)
 
-        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.server = _RelayServer(('127.0.0.1', 0), Handler)
         self.thread = Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True)
         self.thread.start()
 
@@ -54,7 +63,8 @@ class HlsRelay:
         extension = PurePosixPath(urlsplit(url).path).suffix
         extension = extension if re.fullmatch(r'\.[a-zA-Z0-9]{1,8}', extension) else '.bin'
         path = f'/{self.token}/{sha256(url.encode()).hexdigest()}{extension}'
-        self.urls[path] = url
+        with self.lock:
+            self.urls[path] = url
         return f'http://127.0.0.1:{self.server.server_port}{path}'
 
     def manifest(self, body, base):
@@ -71,7 +81,8 @@ class HlsRelay:
         return ('\n'.join(lines) + '\n').encode()
 
     def serve(self, handler):
-        upstream = self.urls.get(handler.path)
+        with self.lock:
+            upstream = self.urls.get(handler.path)
         if not upstream:
             handler.send_error(404)
             return
@@ -81,8 +92,10 @@ class HlsRelay:
             headers['Range'] = byte_range
         sent_headers = False
         try:
-            with build_opener(CDNRedirect()).open(Request(upstream, headers=headers), timeout=8) as response:
-                playlist = urlsplit(response.geturl()).path.lower().endswith('.m3u8')
+            with self.opener.open(Request(upstream, headers=headers), timeout=12) as response:
+                content_type = (response.headers.get('Content-Type') or '').lower()
+                playlist = (urlsplit(response.geturl()).path.lower().endswith('.m3u8')
+                            or 'mpegurl' in content_type)
                 if playlist:
                     data = response.read(2_000_001)
                     if len(data) > 2_000_000 or not data.lstrip(b'\xef\xbb\xbf').startswith(b'#EXTM3U'):
@@ -105,7 +118,7 @@ class HlsRelay:
         except HTTPError as error:
             if not sent_headers:
                 handler.send_error(error.code)
-        except (ValueError, OSError):
+        except (ValueError, OSError, HTTPException):
             if not sent_headers:
                 handler.send_error(502)
 

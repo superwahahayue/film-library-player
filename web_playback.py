@@ -2,6 +2,7 @@
 
 from base64 import b64decode
 from dataclasses import dataclass
+from http.client import HTTPException
 from http.cookiejar import CookieJar
 import json
 import re
@@ -65,10 +66,15 @@ def unpacked_scripts(body):
 
 
 def decoded_url(value):
+    value = value.strip()
     if value.startswith(('https://', '/', '//')):
         return value
+    cleaned = re.sub(r'\s+', '', value)
+    if not cleaned:
+        return ''
+    padded = cleaned + '=' * (-len(cleaned) % 4)
     try:
-        return b64decode(value, validate=True).decode('utf-8')
+        return b64decode(padded, validate=True).decode('utf-8')
     except (ValueError, UnicodeError):
         return ''
 
@@ -100,7 +106,7 @@ class PlaybackPage:
             if error.headers.get('cf-mitigated') == 'challenge':
                 raise ValueError('该来源要求在浏览器中完成验证。') from error
             raise ValueError(f'播放接口返回 HTTP {error.code}。') from error
-        except (URLError, OSError) as error:
+        except (URLError, TimeoutError, OSError, HTTPException) as error:
             raise ValueError('连接播放接口失败或超时。') from error
 
 
@@ -168,28 +174,35 @@ def site_api(site, base, body, request):
             yield from direct_media(base, decoded, BeautifulSoup(decoded, 'html.parser'))
 
 
-def resolve_media(site, page_url):
+def resolve_media(site, page_url, *, stopped=None):
+    if stopped is not None and stopped.is_set():
+        return ()
     request = PlaybackPage()
     base, body = request.read(page_url, page_url)
     document = BeautifulSoup(body, 'html.parser')
     streams = list(direct_media(base, body, document))
     error = None
     try:
-        streams.extend(site_api(site, base, body, request))
+        if stopped is None or not stopped.is_set():
+            streams.extend(site_api(site, base, body, request))
     except ValueError as problem:
         error = problem
     if not streams and site in ('JAVHd', 'JavGuru', 'SuperJav', 'Vlxx'):
         pending = [(x, base, 0) for x in list(player_links(document, body, base, site, request))[:8]]
-        hosts = (*PLAYER_HOSTS, urlsplit(base).hostname, 'lk1.supremejav.com')
+        base_host = (urlsplit(base).hostname or '').removeprefix('www.')
+        hosts = {host.removeprefix('www.') for host in (*PLAYER_HOSTS, base_host, 'lk1.supremejav.com') if host}
         seen = {base}
         for value, referer, depth in pending:
+            if stopped is not None and stopped.is_set():
+                return ()
             url = web_url(referer, value)
             if not url or url in seen:
                 continue
             if MEDIA_PATH.search(urlsplit(url).path):
                 streams.append(Media(url, referer))
-                continue
-            if urlsplit(url).hostname not in hosts:
+                break
+            host = (urlsplit(url).hostname or '').removeprefix('www.')
+            if host not in hosts:
                 continue
             seen.add(url)
             try:
@@ -199,7 +212,9 @@ def resolve_media(site, page_url):
                 continue
             embedded = BeautifulSoup(markup, 'html.parser')
             streams.extend(direct_media(embed, markup, embedded))
-            if depth == 0 and not streams:
+            if streams:
+                break
+            if depth == 0:
                 for link in player_links(embedded, markup, embed, 'JavGuru' if site == 'JavGuru' else '', request):
                     if len(pending) < 8:
                         pending.append((link, embed, 1))

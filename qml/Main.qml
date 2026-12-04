@@ -244,7 +244,7 @@ ApplicationWindow {
                             color: Theme.text
                             selectionColor: Theme.selected
                             selectedTextColor: Theme.text
-                            placeholderText: ["片名或番号", "输入片名", "例如 ABC-123"][searchMode.currentIndex]
+                            placeholderText: ["搜索片名或番号", "输入电影或剧集名称", "输入番号，如 ABC-123"][searchMode.currentIndex]
                             placeholderTextColor: Theme.subdued
                             selectByMouse: true
                             leftPadding: 38
@@ -575,7 +575,7 @@ ApplicationWindow {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: "在左侧搜索在线片源，或直接打开本地视频与网络播放链接。"
+                            text: "在左侧搜索片名或番号，或直接打开本地视频与播放链接。"
                             color: "#cfd3de"; font.family: Theme.family; font.pixelSize: 14; lineHeight: 1.45; wrapMode: Text.Wrap
                         }
                         RowLayout {
@@ -738,6 +738,7 @@ ApplicationWindow {
                         touch: 34
                         iconName: "close"
                         text: library.media.state === "idle" ? "关闭详情" : "关闭视频"
+                        hint: library.media.state === "idle" ? "清空当前影片详情" : "停止播放并清空画面"
                         enabled: stage.hasContent && (!window.theater || window.hudAwake || library.media.state !== "playing")
                         opacity: enabled ? 1 : 0
                         visible: opacity > 0
@@ -825,6 +826,7 @@ ApplicationWindow {
                                         objectName: "openSourcePageButton"
                                         touch: 36
                                         text: "来源网页"; iconName: "link"; appearance: "quiet"
+                                        hint: "在默认浏览器中打开原站点页面"
                                         visible: !!library.selection.pageUrl && !library.selection.pending
                                         onClicked: library.openSourcePage()
                                     }
