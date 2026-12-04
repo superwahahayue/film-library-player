@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Muvio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/muvio_canvas</item>
+        <item name="android:statusBarColor">@color/muvio_canvas</item>
+        <item name="android:navigationBarColor">@color/muvio_canvas</item>
+    </style>
+    <color name="muvio_canvas">#111318</color>
+</resources>

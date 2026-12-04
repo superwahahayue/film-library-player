@@ -94,6 +94,18 @@
 - **代理与 HTTPS 回退**：搜索与网页线路请求自动读取 Windows 系统代理（确认系统代理指向代理客户端实际监听端口）；未指定端口的普通 HTTP 目录接口失败时会自动回退尝试同地址 HTTPS。若节点延迟低但播放仍慢，可切换节点或接手机热点对比，区分本地宽带与代理侧问题。
 - **HTTP 403 / 404**：403 通常表示上游拒绝请求或触发浏览器验证，404 表示播放地址失效（点播剧集会自动尝试同集换源）。
 
+## Android 客户端（幕影 APK）
+
+仓库内置原生 Android 客户端工程（[android/](android/)，基于 Kotlin + Jetpack Compose + Media3 ExoPlayer），与桌面端共享品牌视觉（暗夜暖金「Y」图标）、MacCMS / JSON 片源格式及官方 [plugins/repo.json](plugins/repo.json) 仓库，并支持封面海报、剧集网格、自定义 `Referer` 硬解播放、倍速、外挂 `.srt/.vtt` 字幕与系统下载。
+
+- **云端免环境自动出包（推荐）**：已提供开箱即用的 GitHub Actions 工作流模板 [android/ci-android-apk.yml](android/ci-android-apk.yml)。在 GitHub 网页端将其添加为 `.github/workflows/android-apk.yml`（若本机 Git PAT 已勾选 `workflow` 权限也可直接移动提交），随后进入 **Actions → Build Muvio Android APK** 点击「Run workflow」，云端即可自动编译并在 **Artifacts** 提供可直接安装的 **`Muvio-android.apk`**。
+- **本机构建**（需安装 JDK 17 与 Android SDK）：
+  ```powershell
+  cd android
+  gradle assembleRelease
+  ```
+  产物位于 `android\app\build\outputs\apk\release\app-release.apk`。
+
 ## 从源码运行
 
 支持 Windows x64（已在 Python 3.10 与 Python 3.12 下验证），建议在独立虚拟环境中安装依赖：

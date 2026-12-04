@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Back continuous ribbon: top-right -> center fork -> bottom stem -->
+    <path
+        android:pathData="M73,31 L54,56 L54,79"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="12.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="52"
+                android:endY="82"
+                android:startX="74"
+                android:startY="28"
+                android:type="linear">
+                <item android:color="#FFC792" android:offset="0.0" />
+                <item android:color="#F48A56" android:offset="0.48" />
+                <item android:color="#D65640" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle dark shadow fold at fork -->
+    <path
+        android:pathData="M48,48 L56,58"
+        android:strokeColor="#7A240C0A"
+        android:strokeLineCap="round"
+        android:strokeWidth="14" />
+    <!-- Front luminous left ribbon: top-left -> center fork -->
+    <path
+        android:pathData="M35,31 L54,56"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="12.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="58"
+                android:endY="60"
+                android:startX="32"
+                android:startY="28"
+                android:type="linear">
+                <item android:color="#FFF5E4" android:offset="0.0" />
+                <item android:color="#FFD19F" android:offset="0.48" />
+                <item android:color="#F59A58" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
