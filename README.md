@@ -27,9 +27,13 @@
 - 使用 NVIDIA 显卡加速需安装支持 CUDA 12 的驱动、CUDA 12 的 cuBLAS 与 cuDNN 9，重启客户端后选择「CUDA（NVIDIA）」即可让转写与翻译两步均运行在 GPU 上。Windows 下会自动查找系统 `PATH`、`CUDA_PATH`、`CUDNN_PATH` 与 EXE 同级 `cuda` 目录。[CUDA 12.x 下载](https://developer.nvidia.com/cuda-toolkit-archive) · [cuDNN 安装指南](https://docs.nvidia.com/deeplearning/cudnn/installation/latest/windows.html) · [faster-whisper 依赖](https://github.com/SYSTRAN/faster-whisper#requirements)
 - 「自动」模式优先启用 CUDA，若运行库缺失或推理报错会自动回退至 CPU；手动指定「CUDA」时失败会明确报错，不会静默降级。
 
-## 内置网页番号片源
+## 内置网页片源
 
-「自动」模式识别到番号或手动选择「番号」模式时，会优先并发查询内置的 6 个网页片源：JAVHd、JavGuru、Javtiful、MissAV、SuperJav 和 Vlxx。首次运行会自动加入「片源管理」，可按需停用或移除；普通片名搜索仍由 MacCMS 和 JSON 片源提供。
+客户端内置 10 个可直接站内解析播放的纯 Python 网页片源适配器（首次运行或升级后自动加入「片源管理」，支持按名称或分类筛选，也可按需停用或移除）：
+
+- **番号检索（6 个）**：JAVHd、JavGuru、Javtiful、MissAV、SuperJav、Vlxx（「自动」识别到番号或切换「番号」模式时优先查询）。
+- **综合视频（2 个）**：Eporner（官方 JSON 搜索接口 + 最高 4K/1080p MP4 多清晰度直链）、Xvideos（HLS 高清 + MP4 直链），同时支持关键词与番号搜索。
+- **里番动漫（2 个）**：Hanime（`hanime1.me` 多清晰度 MP4 直链）、HentaiCity（HLS 高清直链），同时支持关键词与番号搜索。
 
 - 选中结果后会自动解析站内播放线路；若站点拒绝访问或未返回直链，可点击详情栏「来源网页」在默认浏览器中打开原页面。
 - 网页搜索与解析规则见 [web_catalog.py](web_catalog.py) 和 [web_playback.py](web_playback.py)（参考 [CXXX 扩展](https://github.com/phisher98/CXXX)，纯 Python 适配器，无需导入 `.cs3` 扩展包）。

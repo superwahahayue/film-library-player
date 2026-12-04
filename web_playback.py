@@ -110,11 +110,26 @@ class PlaybackPage:
             raise ValueError('连接播放接口失败或超时。') from error
 
 
+def _base36(number):
+    alphabet = '0123456789abcdefghijklmnopqrstuvwxyz'
+    digits = []
+    while number:
+        number, remainder = divmod(number, 36)
+        digits.append(alphabet[remainder])
+    return ''.join(reversed(digits)) or '0'
+
+
+def eporner_hash(hex_hash):
+    return ''.join(_base36(int(hex_hash[i:i + 8], 16)) for i in range(0, 32, 8))
+
+
 def direct_media(base, body, document):
     for node in document.select('video[src], video source[src], meta[property="og:video:url"]'):
         url = web_url(base, node.get('src') or node.get('content'))
         if url:
-            yield Media(url, base, node.get('label', ''))
+            size = str(node.get('size') or '').strip()
+            label = str(node.get('label') or (f'{size}p' if size.isdigit() else '')).strip()
+            yield Media(url, base, label)
     normalized = body.replace(r'\/', '/').replace(r'\u0026', '&')
     for script in (*unpacked_scripts(normalized), normalized):
         for match in MEDIA_VALUE.finditer(script):
@@ -172,6 +187,46 @@ def site_api(site, base, body, request):
                                     {'vlxx_server': '1', 'id': identifier, 'server': '1'})
             decoded = reply.replace(r'\"', '"').replace(r'\/', '/').replace(r'\\/', '/')
             yield from direct_media(base, decoded, BeautifulSoup(decoded, 'html.parser'))
+    elif site == 'Eporner':
+        vid = re.search(r'EP\.video\.player\.vid\s*=\s*[\'"]([A-Za-z0-9_-]+)[\'"]', body)
+        raw_hash = re.search(r'EP\.video\.player\.hash\s*=\s*[\'"]([0-9a-f]{32})[\'"]', body, re.I)
+        if not vid or not raw_hash:
+            return
+        query = urlencode({
+            'hash': eporner_hash(raw_hash[1]), 'device': 'generic',
+            'domain': 'www.eporner.com', 'fallback': 'false', 'embed': 'false',
+            'supportedFormats': 'hls,mp4',
+        })
+        _, reply = request.read(f'https://www.eporner.com/xhr/video/{vid[1]}?{query}', base)
+        result = json.loads(reply)
+        sources = result.get('sources') if isinstance(result, dict) else None
+        if isinstance(sources, dict):
+            for kind in ('mp4', 'hls'):
+                group = sources.get(kind)
+                if not isinstance(group, dict):
+                    continue
+                for label, info in group.items():
+                    if isinstance(info, dict) and isinstance(info.get('src'), str):
+                        url = web_url(base, info['src'])
+                        if url:
+                            yield Media(url, base, str(label))
+    elif site == 'Xvideos':
+        patterns = (
+            (r"setVideoHLS\(['\"]([^'\"]+)['\"]\)", 'HLS 高清'),
+            (r"setVideoUrlHigh\(['\"]([^'\"]+)['\"]\)", 'MP4 高清'),
+            (r"setVideoUrlLow\(['\"]([^'\"]+)['\"]\)", 'MP4 标清'),
+        )
+        for pattern, label in patterns:
+            match = re.search(pattern, body)
+            if match:
+                url = web_url(base, match[1])
+                if url:
+                    yield Media(url, base, label)
+    elif site == 'HentaiCity':
+        for match in re.finditer(r'https://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*', body):
+            url = web_url(base, match[0])
+            if url:
+                yield Media(url, base, 'HLS 高清')
 
 
 def resolve_media(site, page_url, *, stopped=None):
@@ -180,13 +235,15 @@ def resolve_media(site, page_url, *, stopped=None):
     request = PlaybackPage()
     base, body = request.read(page_url, page_url)
     document = BeautifulSoup(body, 'html.parser')
-    streams = list(direct_media(base, body, document))
+    streams = []
     error = None
     try:
         if stopped is None or not stopped.is_set():
             streams.extend(site_api(site, base, body, request))
     except ValueError as problem:
         error = problem
+    if not streams or site not in ('Eporner', 'Xvideos', 'HentaiCity'):
+        streams.extend(direct_media(base, body, document))
     if not streams and site in ('JAVHd', 'JavGuru', 'SuperJav', 'Vlxx'):
         pending = [(x, base, 0) for x in list(player_links(document, body, base, site, request))[:8]]
         base_host = (urlsplit(base).hostname or '').removeprefix('www.')

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import catalog
 from hls_relay import HlsRelay, is_surrit
 from web_catalog import SITES
-from web_playback import Media, USER_AGENT, decoded_url, direct_media, resolve_media, unpacked_scripts
+from web_playback import Media, USER_AGENT, decoded_url, direct_media, eporner_hash, resolve_media, unpacked_scripts
 from bs4 import BeautifulSoup
 
 
@@ -98,6 +98,56 @@ class WebPlaybackTests(unittest.TestCase):
         self.assertEqual(len(streams), 1)
         self.assertEqual(streams[0].url, 'https://cdn.example.com/play.m3u8')
         self.assertEqual(reads, ['https://javhd.today/video/1', 'https://vide0.net/e/first'])
+
+    def test_eporner_search_and_xhr_resolution(self):
+        site = next(s for s in SITES if s.name == 'Eporner')
+        payload = '{"videos":[{"title":"Sample 4K","url":"https://www.eporner.com/video-abc/sample/"}]}'
+        self.assertEqual(list(site.results(payload)), [('Sample 4K', 'https://www.eporner.com/video-abc/sample/')])
+        hashed = eporner_hash('de4d873a13536ba5336d60ab649a74fb')
+        self.assertTrue(hashed.isalnum() and hashed.islower() and len(hashed) >= 24)
+
+        page_html = "EP.video.player.vid = 'ajVG2gR2vo7'; EP.video.player.hash = 'de4d873a13536ba5336d60ab649a74fb';"
+        xhr_json = '{"sources":{"mp4":{"1080p HD":{"src":"https://cdn.eporner.com/v.mp4"}}}}'
+
+        def fake_read(self, url, referer, fields=None):
+            if '/xhr/video/' in url:
+                return url, xhr_json
+            return url, page_html
+
+        with patch('web_playback.PlaybackPage.read', fake_read):
+            streams = resolve_media('Eporner', 'https://www.eporner.com/video-ajVG2gR2vo7/sample/')
+        self.assertEqual(streams, (Media('https://cdn.eporner.com/v.mp4', 'https://www.eporner.com/video-ajVG2gR2vo7/sample/', '1080p HD'),))
+
+    def test_xvideos_hanime_and_hentaicity_adapters(self):
+        xv = next(s for s in SITES if s.name == 'Xvideos')
+        self.assertTrue(xv.endpoint('test', 1).endswith('p=0'))
+        xv_html = '<div class="thumb-block"><p class="title"><a title="Full Title" href="/video.abc/full">Full...</a></p></div>'
+        self.assertEqual(list(xv.results(xv_html)), [('Full Title', '/video.abc/full')])
+
+        xv_watch = "html5player.setVideoHLS('https://cdn.xvideos-cdn.com/hls.m3u8'); html5player.setVideoUrlHigh('https://cdn.xvideos-cdn.com/hi.mp4');"
+        with patch('web_playback.PlaybackPage.read', return_value=('https://www.xvideos.com/video.abc/full', xv_watch)):
+            streams = resolve_media('Xvideos', 'https://www.xvideos.com/video.abc/full')
+        self.assertEqual([s.label for s in streams], ['HLS 高清', 'MP4 高清'])
+
+        hanime = next(s for s in SITES if s.name == 'Hanime')
+        hanime_html = (
+            '<div class="video-item-container"><a href="https://ads.example.com">Sponsor</a></div>'
+            '<div class="video-item-container"><a href="https://hanime1.me/watch?v=42"><div class="title">Hanime Sample</div></a></div>'
+        )
+        self.assertEqual(list(hanime.results(hanime_html)), [('Hanime Sample', 'https://hanime1.me/watch?v=42')])
+        hanime_watch = '<video><source src="https://vdownload.hembed.com/42-720p.mp4" size="720"></video>'
+        with patch('web_playback.PlaybackPage.read', return_value=('https://hanime1.me/watch?v=42', hanime_watch)):
+            streams = resolve_media('Hanime', 'https://hanime1.me/watch?v=42')
+        self.assertEqual(streams[0].label, '720p')
+
+        hc = next(s for s in SITES if s.name == 'HentaiCity')
+        hc_html = '<div class="outer-item"><a class="video-title" href="/video/demo">Demo Hentai</a></div>'
+        self.assertEqual(list(hc.results(hc_html)), [('Demo Hentai', '/video/demo')])
+        hc_watch = '<video><source src="https://cdn.hentaicity.com/trailer.mp4"></video><script>var s="https://hls.hentaicity.com/_hls/demo/master.m3u8";</script>'
+        with patch('web_playback.PlaybackPage.read', return_value=('https://www.hentaicity.com/video/demo', hc_watch)):
+            streams = resolve_media('HentaiCity', 'https://www.hentaicity.com/video/demo')
+        self.assertEqual(len(streams), 1)
+        self.assertIn('master.m3u8', streams[0].url)
 
 
 class HlsRelayTests(unittest.TestCase):

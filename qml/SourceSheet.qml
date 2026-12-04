@@ -10,7 +10,7 @@ Popup {
         const needle = filterText.trim().toLowerCase()
         if (!needle) return library.sources
         return library.sources.filter(function(source) {
-            const tag = source.kind === "web" ? "番号检索 web" : source.kind === "json" ? "json 扩展" : "maccms"
+            const tag = (source.category || (source.kind === "web" ? "网页" : source.kind === "json" ? "json 扩展" : "maccms")).toLowerCase()
             return source.name.toLowerCase().includes(needle)
                 || source.url.toLowerCase().includes(needle)
                 || tag.includes(needle)
@@ -208,7 +208,7 @@ Popup {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: (sourceRow.modelData.kind === "web" ? "番号检索  ·  " : sourceRow.modelData.kind === "json" ? "JSON 扩展  ·  " : "") + (sourceRow.failureText || sourceRow.modelData.url)
+                                    text: (sourceRow.modelData.category ? sourceRow.modelData.category + "  ·  " : "") + (sourceRow.failureText || sourceRow.modelData.url)
                                     color: sourceRow.failureText ? Theme.danger : Theme.subdued
                                     font.family: Theme.family
                                     font.pixelSize: 11; elide: sourceRow.failureText ? Text.ElideRight : Text.ElideMiddle

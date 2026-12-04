@@ -19,8 +19,8 @@ from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from catalog import (
-    Film, WEB_SOURCES, details, episode_identity, fetch_manifest, http_url, import_sources,
-    is_direct_media, normalize_code, probe_source, search, title_key,
+    Film, LEGACY_WEB_ORIGINS, WEB_SITES, WEB_SOURCES, details, episode_identity, fetch_manifest,
+    http_url, import_sources, is_direct_media, normalize_code, probe_source, search, title_key,
 )
 from playback import Playback
 from subtitle_models import SubtitleRuntime, models_ready
@@ -166,10 +166,19 @@ class Library(QObject):
         self.settings_path = settings_path
         self.store = load_data(settings_path)
         self._sources, _, _ = import_sources(json.dumps(self.store.get('sources', [])))
-        if not self.store.get('web_search_sources_added'):
-            existing_urls = {source.url for source in self._sources}
-            self._sources.extend(source for source in WEB_SOURCES if source.url not in existing_urls)
-            self.store['web_search_sources_added'] = True
+        raw_known = self.store.get('known_web_sources')
+        known_web = {url for url in raw_known if isinstance(url, str)} if isinstance(raw_known, list) else set()
+        if not known_web and self.store.get('web_search_sources_added'):
+            known_web.update(LEGACY_WEB_ORIGINS)
+        existing_urls = {source.url for source in self._sources}
+        for source in WEB_SOURCES:
+            if source.url not in known_web:
+                if source.url not in existing_urls:
+                    self._sources.append(source)
+                    existing_urls.add(source.url)
+                known_web.add(source.url)
+        self.store['known_web_sources'] = sorted(known_web)
+        self.store['web_search_sources_added'] = True
         old_disabled = self.store.get('disabled')
         self.disabled = {value for value in old_disabled if isinstance(value, str)} if isinstance(old_disabled, list) else set()
         old_history = self.store.get('history')
@@ -233,8 +242,13 @@ class Library(QObject):
 
     @Property('QVariantList', notify=sourcesChanged)
     def sources(self):
-        return [{'name': source.name, 'url': source.url, 'kind': source.kind,
-                 'enabled': source.url not in self.disabled} for source in self._sources]
+        return [{
+            'name': source.name,
+            'url': source.url,
+            'kind': source.kind,
+            'category': WEB_SITES[source.url].category if source.kind == 'web' and source.url in WEB_SITES else ('JSON 扩展' if source.kind == 'json' else ''),
+            'enabled': source.url not in self.disabled,
+        } for source in self._sources]
 
     @Property(int, notify=sourcesChanged)
     def enabledCount(self):
@@ -382,10 +396,18 @@ class Library(QObject):
             return False
         if mode == 'auto' and not query.isupper() and any(char.isspace() for char in query) and not code.startswith('FC2-PPV-'):
             code = ''
-        active = [source for source in self._sources
-                  if source.url not in self.disabled and (code or source.kind != 'web')]
+        active = [
+            source for source in self._sources
+            if source.url not in self.disabled and (
+                source.kind != 'web'
+                or (source.url in WEB_SITES and (
+                    (code and WEB_SITES[source.url].scope in ('code', 'both'))
+                    or (not code and WEB_SITES[source.url].scope in ('title', 'both'))
+                ))
+            )
+        ]
         if code:
-            active.sort(key=lambda source: source.kind != 'web')
+            active.sort(key=lambda source: (source.kind != 'web', WEB_SITES[source.url].scope != 'code' if source.kind == 'web' else True))
         if not active:
             self.notice.emit('请先启用至少一个片源。')
             return False

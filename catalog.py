@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlun
 from urllib.request import Request, build_opener
 import xml.etree.ElementTree as ET
 
-from web_catalog import SITES
+from web_catalog import LEGACY_WEB_ORIGINS, SITES
 from web_playback import USER_AGENT, resolve_media
 
 
@@ -412,7 +412,7 @@ class WebProvider:
                 seen.add(url)
                 slug = unquote(urlsplit(url).path).rstrip('/').rsplit('/', 1)[-1]
                 codes = tuple(dict.fromkeys((*title_codes(title), *title_codes(slug))))
-                films.append(Film(source, url, title, '', '', '网页检索', '', (),
+                films.append(Film(source, url, title, '', site.category, '站内播放', '', (),
                                   codes[0] if len(codes) == 1 else '', url))
             new_results = bool(films)
             return films
@@ -425,8 +425,10 @@ class WebProvider:
 
     @staticmethod
     def probe(source):
-        load = next(WebProvider.search_pages(source, 'ABC-123'))
-        return f'搜索页面可读取（测试返回 {len(load())} 条）'
+        site = WEB_SITES[source.url]
+        sample = 'ABC-123' if site.scope == 'code' else 'test'
+        load = next(WebProvider.search_pages(source, sample))
+        return f'搜索接口可读取（测试返回 {len(load())} 条）'
 
     @staticmethod
     def detail_pages(film, refresh):
@@ -462,6 +464,8 @@ def search(source, query, *, code=None, stopped=None):
                            (film.code == code or (not film.code and code in title_codes(film.title)))]
             else:
                 matches = [film for film in films if film.title and query_key in title_key(film.title)]
+                if not matches and source.kind == 'web':
+                    matches = [film for film in films if film.title][:20]
             if matches:
                 return matches[:40]
         if not succeeded and last_error:
