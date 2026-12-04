@@ -59,7 +59,7 @@
 ## 网络与播放排查
 
 - **片源查询失败**：在「片源管理」中可直接以红色高亮查看每个片源最近一次的失败原因，也可选中单个片源点击「检测接口」。
-- **代理与 HTTPS 回退**：搜索与网页线路请求自动读取 Windows 系统代理；未指定端口的普通 HTTP 目录接口失败时会自动回退尝试同地址 HTTPS。
+- **代理与 HTTPS 回退**：搜索与网页线路请求自动读取 Windows 系统代理（确认系统代理指向代理客户端实际监听端口）；未指定端口的普通 HTTP 目录接口失败时会自动回退尝试同地址 HTTPS。若节点延迟低但播放仍慢，可切换节点或接手机热点对比，区分本地宽带与代理侧问题。
 - **HTTP 403 / 404**：403 通常表示上游拒绝请求或触发浏览器验证，404 表示播放地址失效（点播剧集会自动尝试同集换源）。
 
 ## 从源码运行
@@ -81,10 +81,18 @@ python -m venv .venv
 ## 构建单文件 EXE
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm FilmLibrary.spec
 ```
 
-也可直接双击 [build.cmd](build.cmd) 打包；构建完成后运行 `dist\FilmLibrary.exe` 或 [start.cmd](start.cmd) 即可使用（重新打包前请先关闭正在运行的程序）。打包配置会自动收集 `ctranslate2` 动态库、`faster_whisper` 资源以及当前 Python 的 OpenSSL DLL / 证书策略文件。
+也可直接双击 [build.cmd](build.cmd) 打包；构建完成后运行 `dist\FilmLibrary.exe` 或 [start.cmd](start.cmd) 即可使用（成品无需安装 Python）。
+
+### 打包与分发注意事项
+
+- **先同步依赖再打包**：拉取更新后务必先执行 `pip install -r requirements.txt`，确保 `beautifulsoup4`、`ctranslate2`、`faster-whisper`、`sentencepiece` 等依赖齐全，否则打包后会在启动或调用网页检索/字幕时缺少模块。
+- **关闭运行中的程序**：重新打包前请先关闭正在运行的 `FilmLibrary.exe`，避免输出文件被占用导致覆盖失败。
+- **打包后独立实测**：仅在源码环境验证无法暴露便携包缺失 DLL、QML 插件或 OpenSSL 证书策略文件（如 `codex-rejected-cas.pem`）的问题；打包完成后应直接运行 `dist\FilmLibrary.exe` 检查一次搜索与播放。
+- **体积、启动耗时与便携目录**：单文件 EXE 约 200 MB，首次启动解压运行时需数秒属正常现象。985 MB 字幕模型不打进 EXE；跨机离线分发时，可将完整的 `subtitle-models` 目录（以及可选的 CUDA 12 / cuDNN 9 `cuda` 目录）放在 `FilmLibrary.exe` 同级目录。
 
 本机配置文件位于 `%LOCALAPPDATA%\FilmLibrary\settings.json`。
