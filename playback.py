@@ -128,13 +128,27 @@ class AudioOutput:
         self.api.waveOutClose(self.handle)
 
 
+def build_tempo_filter(rate):
+    if abs(rate - 1.0) < 0.01:
+        return None
+    graph = av.filter.Graph()
+    source = graph.add_abuffer(format='s16', sample_rate=48000, layout='stereo')
+    tempo = graph.add('atempo', f'{rate:.2f}')
+    sink = graph.add('abuffersink')
+    source.link_to(tempo)
+    tempo.link_to(sink)
+    graph.configure()
+    return source, sink
+
+
 class Playback:
-    def __init__(self, address, start=0, volume=75, local=False, referer=''):
+    def __init__(self, address, start=0, volume=75, local=False, referer='', rate=1.0):
         self.address = address
         self.start_at = start
         self.volume = volume
         self.local = local
         self.referer = referer
+        self.rate = max(0.5, min(2.0, float(rate)))
         self.events = SimpleQueue()
         self.frames = Queue(maxsize=1)
         self.commands = SimpleQueue()
@@ -191,8 +205,10 @@ class Playback:
         streams = (video, track) if track else (video,)
         origin = (media.start_time or 0) / av.time_base
         duration = max(0, (media.duration or 0) / av.time_base)
+        rate = self.rate
         position = 0.0
-        anchor = None
+        clock_base_pos = 0.0
+        clock_base_time = None
         clock_starts = 0.0
         paused = False
         requested_pause = False
@@ -207,14 +223,15 @@ class Playback:
         pictures = deque()
         packets = media.demux(*streams)
         resampler = av.AudioResampler(format='s16', layout='stereo', rate=48000) if audio else None
+        tempo = build_tempo_filter(rate) if audio else None
         self.events.put(('ready', duration))
         if duration and 0 < self.start_at < duration - 1:
             self.commands.put(('seek', self.start_at))
 
         while not self.stopped.is_set():
             now = time.monotonic()
-            if anchor is not None and not paused:
-                position = max(position, now - anchor)
+            if clock_base_time is not None and not paused:
+                position = max(position, clock_base_pos + (now - clock_base_time) * rate)
             seek = None
             while True:
                 try:
@@ -225,9 +242,10 @@ class Playback:
                     requested_pause = value
                     if not waiting_for_seek_frame and paused != value:
                         paused = value
-                        if not paused and anchor is not None:
+                        if not paused and clock_base_time is not None:
                             clock_starts = now + (0 if audio_started else 0.15)
-                            anchor = clock_starts - position
+                            clock_base_pos = position
+                            clock_base_time = clock_starts
                         if audio and paused:
                             audio.pause()
                         elif audio and audio_started:
@@ -236,6 +254,18 @@ class Playback:
                     seek = max(0, min(duration - 0.05, value))
                 elif command == 'volume' and audio:
                     audio.volume(value)
+                elif command == 'rate':
+                    new_rate = max(0.5, min(2.0, float(value)))
+                    if abs(new_rate - rate) >= 0.01:
+                        rate = new_rate
+                        if clock_base_time is not None and not paused:
+                            clock_base_pos = position
+                            clock_base_time = now
+                        if audio:
+                            audio.reset()
+                            if paused or not audio_started:
+                                audio.pause()
+                            tempo = build_tempo_filter(rate)
 
             if seek is not None:
                 try:
@@ -250,7 +280,8 @@ class Playback:
                         audio.reset()
                         audio.pause()
                         resampler = av.AudioResampler(format='s16', layout='stereo', rate=48000)
-                    anchor = None
+                        tempo = build_tempo_filter(rate)
+                    clock_base_time = None
                     audio_started = False
                     end_of_input = False
                     # Prime one frame at the new position before starting the clock again.
@@ -263,12 +294,12 @@ class Playback:
                     last_notice = -1.0
                     self.events.put(('seeked', seek))
 
-            if audio and anchor is not None and not audio_started and not paused and now >= clock_starts:
+            if audio and clock_base_time is not None and not audio_started and not paused and now >= clock_starts:
                 audio.resume()
                 audio_started = True
 
             current = None
-            while pictures and pictures[0][0] <= position + 0.018:
+            while pictures and pictures[0][0] <= position + 0.018 * max(1.0, rate):
                 _, current = pictures.popleft()
             if current is not None:
                 last_video = current
@@ -278,7 +309,8 @@ class Playback:
                     paused = requested_pause
                     if not paused:
                         clock_starts = now + 0.15
-                        anchor = clock_starts - position
+                        clock_base_pos = position
+                        clock_base_time = clock_starts
             if now - last_notice >= 0.08:
                 self.events.put(('position', min(position, duration) if duration else position))
                 last_notice = now
@@ -310,11 +342,12 @@ class Playback:
             if timestamp + 0.035 < cutoff:
                 inbox.popleft()
                 continue
-            if anchor is None:
+            if clock_base_time is None:
                 position = max(position, timestamp)
                 clock_starts = now + 0.15
-                anchor = clock_starts - position
-            if not paused and timestamp > position + 0.35:
+                clock_base_pos = position
+                clock_base_time = clock_starts
+            if not paused and timestamp > position + 0.35 * max(1.0, rate):
                 self.stopped.wait(0.01)
                 continue
             inbox.popleft()
@@ -325,7 +358,17 @@ class Playback:
                 pictures.append((timestamp, frame))
             elif audio:
                 for samples in resampler.resample(frame):
-                    audio.write(bytes(samples.planes[0])[:samples.samples * 4])
+                    if tempo is None:
+                        audio.write(bytes(samples.planes[0])[:samples.samples * 4])
+                    else:
+                        samples.sample_rate = 48000
+                        tempo[0].push(samples)
+                        while True:
+                            try:
+                                filtered = tempo[1].pull()
+                            except (av.error.BlockingIOError, av.error.EOFError):
+                                break
+                            audio.write(bytes(filtered.planes[0])[:filtered.samples * 4])
 
     def show_frame(self, frame):
         scale = min(1, 1920 / frame.width, 1080 / frame.height)

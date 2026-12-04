@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
 from threading import Event, Thread
 
@@ -149,6 +150,86 @@ def align_cues(rows, offset, start, end):
         if left < right and text:
             result.append((left, right, text))
     return tuple(result)
+
+
+TIMECODE_RE = re.compile(
+    r'(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})'
+)
+TAG_RE = re.compile(r'<[^>]+>')
+
+
+def _parse_time(hours, minutes, seconds, millis):
+    h = int(hours) if hours else 0
+    ms = int(millis.ljust(3, '0')[:3])
+    return h * 3600 + int(minutes) * 60 + int(seconds) + ms / 1000.0
+
+
+def parse_subtitle_file(path):
+    file_path = Path(path)
+    if file_path.stat().st_size > 4_000_000:
+        raise ValueError('字幕文件超过 4 MB 限制。')
+    raw = file_path.read_bytes()
+    text = None
+    for encoding in ('utf-8-sig', 'gb18030', 'utf-16'):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeError:
+            continue
+    if text is None:
+        text = raw.decode('utf-8', errors='replace')
+    cues = []
+    for block in re.split(r'\r?\n\s*\r?\n', text.strip()):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        match = None
+        start_line = 0
+        for idx, line in enumerate(lines):
+            found = TIMECODE_RE.search(line)
+            if found:
+                match = found
+                start_line = idx + 1
+                break
+        if not match or start_line >= len(lines):
+            continue
+        left = _parse_time(*match.groups()[:4])
+        right = _parse_time(*match.groups()[4:])
+        body = '\n'.join(TAG_RE.sub('', line).strip() for line in lines[start_line:])
+        body = body.strip()
+        if left < right and body:
+            cues.append((left, right, body))
+    if not cues:
+        raise ValueError('未在文件中解析到有效字幕条目（支持 .srt / .vtt）。')
+    cues.sort(key=lambda item: item[0])
+    return tuple(cues)
+
+
+def _format_srt_time(seconds):
+    total_ms = max(0, round(seconds * 1000))
+    hours, rem = divmod(total_ms, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    secs, ms = divmod(rem, 1000)
+    return f'{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}'
+
+
+def export_srt(cues, path):
+    if not cues:
+        raise ValueError('当前没有可导出的字幕内容。')
+    lines = []
+    for index, (start, end, text) in enumerate(sorted(cues, key=lambda item: item[0]), 1):
+        lines.append(f'{index}\n{_format_srt_time(start)} --> {_format_srt_time(end)}\n{text}\n')
+    target = Path(path)
+    temporary = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.part', dir=target.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write('\n'.join(lines))
+        temporary.replace(target)
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
 
 
 class SubtitleSession:

@@ -315,7 +315,29 @@ Popup {
                             onClicked: sheet.preserveScroll(function() { library.removeSources(sheet.selectedUrls); sheet.selectedUrls = [] })
                         }
                         Item { Layout.fillWidth: true }
-                        Text { text: sheet.picks.length ? "已选 " + sheet.picks.length + " 个" : ""; color: Theme.muted; font.family: Theme.family; font.pixelSize: 12 }
+                        SpinRing { Layout.preferredWidth: 16; Layout.preferredHeight: 16; running: library.healthState.busy }
+                        MotionButton {
+                            objectName: "probeAllButton"
+                            touch: 34
+                            text: library.healthState.busy ? "测活中…" : "一键测活"
+                            appearance: "quiet"
+                            hint: "并发检测全部已启用片源的连通性"
+                            enabled: !library.healthState.busy && library.enabledCount > 0
+                            onClicked: library.probeAllSources()
+                        }
+                        MotionButton {
+                            objectName: "disableFailedButton"
+                            visible: !library.healthState.busy && library.healthState.failedCount > 0
+                            touch: 34
+                            text: "停用失效 (" + library.healthState.failedCount + ")"
+                            appearance: "secondary"
+                            onClicked: sheet.preserveScroll(function() { library.disableFailedSources() })
+                        }
+                        Text {
+                            visible: sheet.picks.length > 0
+                            text: "已选 " + sheet.picks.length
+                            color: Theme.muted; font.family: Theme.family; font.pixelSize: 12
+                        }
                     }
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }

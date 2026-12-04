@@ -26,7 +26,7 @@ from catalog import (
 from playback import Playback
 from plugin_manager import DEFAULT_REPO_URL, PluginManager, fetch_repo, resolve_repo_candidates, version_tuple
 from subtitle_models import SubtitleRuntime, models_ready
-from subtitles import BLOCK_SECONDS, SubtitleSession
+from subtitles import BLOCK_SECONDS, SubtitleSession, export_srt, parse_subtitle_file
 
 
 HERE = Path(__file__).resolve().parent
@@ -162,6 +162,7 @@ class Library(QObject):
     frameChanged = Signal()
     subtitlesChanged = Signal()
     pluginsChanged = Signal()
+    recentChanged = Signal()
     notice = Signal(str)
 
     def __init__(self, frame_provider, settings_path=DATA):
@@ -199,10 +200,20 @@ class Library(QObject):
         self.disabled = {value for value in old_disabled if isinstance(value, str)} if isinstance(old_disabled, list) else set()
         old_history = self.store.get('history')
         self.history = {key: value for key, value in old_history.items() if isinstance(value, (int, float)) and value > 0} if isinstance(old_history, dict) else {}
+        old_recent = self.store.get('recent')
+        self.recent = [
+            item for item in (old_recent if isinstance(old_recent, list) else ())
+            if isinstance(item, dict) and isinstance(item.get('key'), str)
+            and isinstance(item.get('title'), str) and isinstance(item.get('address'), str)
+        ][:16]
         old_volume = self.store.get('volume')
         self._volume = max(0, min(100, old_volume)) if isinstance(old_volume, int) else 75
+        self._rate = 1.0
         self._source_feedback = ''
         self._manifest_busy = False
+        self._health = {'busy': False, 'done': 0, 'total': 0, 'ok': 0, 'failed': 0}
+        self._health_failed_urls = set()
+        self.stop_health = Event()
         self._telemetry = {'busy': False, 'done': 0, 'total': 0, 'errors': 0, 'searched': False, 'code': '', 'failures': {}}
         self._results = ResultsModel(self)
         self.search_id = 0
@@ -241,6 +252,7 @@ class Library(QObject):
         self.subtitle_enabled = False
         self.subtitle_session = self.subtitle_hold = None
         self.subtitle_blocks = {}
+        self.external_cues = ()
         self.subtitle_text = self.subtitle_status = self.subtitle_device = ''
         self.subtitle_error = False
         self.subtitle_busy = False
@@ -387,17 +399,27 @@ class Library(QObject):
                 'pending': self.detail_pending, 'status': self.detail_status,
                 'pageUrl': film.page_url if film else ''}
 
+    @Property('QVariantMap', notify=sourceFeedbackChanged)
+    def healthState(self):
+        return {**self._health, 'failedCount': len(self._health_failed_urls)}
+
+    @Property('QVariantList', notify=recentChanged)
+    def recentItems(self):
+        return list(self.recent)
+
     @Property('QVariantMap', notify=mediaChanged)
     def media(self):
         return {'title': self.playing['title'] if self.playing else '', 'state': self.state,
-                'duration': self.duration, 'message': self.playback_message, 'recovering': self.recovery is not None}
+                'duration': self.duration, 'message': self.playback_message,
+                'recovering': self.recovery is not None, 'rate': self._rate}
 
     @Property('QVariantMap', notify=subtitlesChanged)
     def subtitles(self):
+        can_export = bool(self.external_cues or any(block.cues for block in self.subtitle_blocks.values()))
         return {'active': self.subtitle_enabled, 'busy': self.subtitle_busy, 'covered': self.subtitle_covered,
                 'text': self.subtitle_text, 'status': self.subtitle_status, 'device': self.subtitle_device,
                 'error': self.subtitle_error, 'mode': self.subtitle_mode, 'language': self.subtitle_language,
-                'modelsReady': self.subtitle_models_ready}
+                'modelsReady': self.subtitle_models_ready, 'canExport': can_export}
 
     @Property(float, notify=positionChanged)
     def position(self):
@@ -494,6 +516,55 @@ class Library(QObject):
             self.mailbox.put(('probe', text))
 
         Thread(target=probe, daemon=True).start()
+
+    @Slot()
+    def probeAllSources(self):
+        if self._health['busy']:
+            return
+        active = [source for source in self._sources if source.url not in self.disabled]
+        if not active:
+            self.show_feedback('当前没有已启用的片源可检测。')
+            return
+        self.stop_health.set()
+        self.stop_health = Event()
+        stopped = self.stop_health
+        self._health_failed_urls.clear()
+        self._health = {'busy': True, 'done': 0, 'total': len(active), 'ok': 0, 'failed': 0}
+        self.show_feedback(f'正在批量检测 {len(active)} 个已启用片源…')
+        pending = SimpleQueue()
+        for source in active:
+            pending.put(source)
+
+        def worker():
+            while not stopped.is_set():
+                try:
+                    source = pending.get_nowait()
+                except Empty:
+                    return
+                try:
+                    probe_source(source)
+                    error = ''
+                except (ValueError, OSError) as failure:
+                    error = str(failure)
+                except Exception:
+                    error = '接口检测遇到异常。'
+                if not stopped.is_set():
+                    self.mailbox.put(('health_item', (stopped, source.url, error)))
+
+        for _ in range(min(6, len(active))):
+            Thread(target=worker, daemon=True).start()
+
+    @Slot()
+    def disableFailedSources(self):
+        targets = {url for url in self._health_failed_urls if url not in self.disabled}
+        if not targets:
+            self.show_feedback('当前没有需要停用的失效片源。')
+            return
+        self.disabled.update(targets)
+        self._health_failed_urls.clear()
+        self.sourcesChanged.emit()
+        self.save()
+        self.show_feedback(f'已一键停用 {len(targets)} 个失效片源，搜索将明显更快。')
 
     def show_plugin_feedback(self, text):
         self._plugin_feedback = text
@@ -825,21 +896,22 @@ class Library(QObject):
         return True
 
     def start_playback(self, address, title, local=False, identity=None, key=None, restart=False,
-                       route=None, recovery=None):
+                       route=None, recovery=None, referer=''):
         self.reset_subtitles()
         if self.player:
             self.remember()
             self.player.stop()
         key = key or hashlib.sha256((identity or address).encode()).hexdigest()
-        self.playing = {'address': address, 'title': title, 'local': local, 'key': key}
+        effective_referer = referer or (dict(route.film.stream_referers).get(address, '') if route else '')
+        self.playing = {'address': address, 'title': title, 'local': local, 'key': key, 'referer': effective_referer}
         self.route, self.recovery = route, recovery
         if not recovery:
             self.route_selection = self.selection_stamp() if route else None
         initial = self.history.get(key, 0) if not restart else 0
         if recovery:
             initial = recovery.position
-        referer = dict(route.film.stream_referers).get(address, '') if route else ''
-        self.player = Playback(address, start=initial, volume=self._volume, local=local, referer=referer)
+        self.player = Playback(address, start=initial, volume=self._volume, local=local,
+                               referer=effective_referer, rate=self._rate)
         self.state = 'loading'
         self.playback_message = f'正在尝试 {route.film.source.name} 的同一集…' if recovery else ''
         self._frame_url = ''
@@ -848,6 +920,35 @@ class Library(QObject):
         self.positionChanged.emit()
         self.frameChanged.emit()
         self.player.start()
+
+    @Slot(str)
+    def playRecent(self, key):
+        entry = next((item for item in self.recent if item['key'] == key), None)
+        if not entry:
+            return
+        if entry.get('local') and not Path(entry['address']).is_file():
+            self.notice.emit('该本地视频文件已不存在或已移动。')
+            return
+        self.start_playback(
+            entry['address'], entry['title'],
+            local=bool(entry.get('local')), key=entry['key'],
+            referer=str(entry.get('referer') or ''),
+        )
+
+    @Slot(str)
+    def removeRecent(self, key):
+        self.recent = [item for item in self.recent if item['key'] != key]
+        self.history.pop(key, None)
+        self.recentChanged.emit()
+        self.save()
+
+    @Slot()
+    def clearRecent(self):
+        if not self.recent:
+            return
+        self.recent = []
+        self.recentChanged.emit()
+        self.save()
 
     @Slot()
     def togglePause(self):
@@ -895,6 +996,58 @@ class Library(QObject):
             target = max(0, min(self.duration - .05, position))
             self.player.commands.put(('seek', target))
 
+    @Slot(float)
+    def seekBy(self, delta):
+        if self.player and self.duration and self.state in ('playing', 'paused'):
+            self.seek(self._position + delta)
+
+    @Slot(float)
+    def setPlaybackRate(self, rate):
+        clamped = round(max(0.5, min(2.0, float(rate))), 2)
+        if abs(clamped - self._rate) < 0.01:
+            return
+        self._rate = clamped
+        if self.player:
+            self.player.commands.put(('rate', self._rate))
+        self.mediaChanged.emit()
+
+    @Slot(QUrl)
+    def loadSubtitleFile(self, url):
+        path = url.toLocalFile()
+        if not path:
+            return
+        try:
+            cues = parse_subtitle_file(path)
+        except (OSError, ValueError) as error:
+            self.notice.emit(str(error))
+            return
+        self.resume_after_subtitles()
+        self.reset_subtitles()
+        self.external_cues = cues
+        self.subtitle_enabled = True
+        self.subtitle_device = '外挂'
+        self.subtitle_covered = True
+        self.subtitle_status = f'已加载 {Path(path).name}（{len(cues)} 条）'
+        self.update_caption(self._position)
+        self.subtitlesChanged.emit()
+        self.notice.emit(f'已加载外挂字幕 · {len(cues)} 条')
+
+    @Slot(QUrl)
+    def exportSubtitles(self, url):
+        path = url.toLocalFile()
+        if not path:
+            return
+        if self.external_cues:
+            cues = self.external_cues
+        else:
+            cues = tuple(cue for _, block in sorted(self.subtitle_blocks.items()) for cue in block.cues)
+        try:
+            export_srt(cues, path)
+        except (OSError, ValueError) as error:
+            self.notice.emit(str(error))
+            return
+        self.notice.emit(f'已导出 SRT 字幕 · {Path(path).name}')
+
     @Slot(str, str)
     def enableSubtitles(self, mode, language):
         if not self.playing or self.state not in ('playing', 'paused'):
@@ -917,6 +1070,7 @@ class Library(QObject):
             self.subtitle_session.stopped.set()
         self.subtitle_session = self.subtitle_hold = None
         self.subtitle_blocks.clear()
+        self.external_cues = ()
         self.subtitle_text = self.subtitle_status = self.subtitle_device = ''
         self.subtitle_busy = self.subtitle_error = self.subtitle_covered = False
         self.subtitlesChanged.emit()
@@ -950,9 +1104,13 @@ class Library(QObject):
         self.subtitle_hold = None
 
     def update_caption(self, position):
-        block = self.subtitle_blocks.get(int(position // BLOCK_SECONDS))
-        covered = block is not None and position <= block.end
-        text = next((text for start, end, text in reversed(block.cues) if start <= position < end), '') if covered else ''
+        if self.external_cues:
+            text = next((cue_text for start, end, cue_text in reversed(self.external_cues) if start <= position < end), '')
+            covered = True
+        else:
+            block = self.subtitle_blocks.get(int(position // BLOCK_SECONDS))
+            covered = block is not None and position <= block.end
+            text = next((cue_text for start, end, cue_text in reversed(block.cues) if start <= position < end), '') if covered else ''
         if text != self.subtitle_text or covered != self.subtitle_covered:
             self.subtitle_text, self.subtitle_covered = text, covered
             self.subtitlesChanged.emit()
@@ -1114,13 +1272,16 @@ class Library(QObject):
             self._position = value
             if self.subtitle_session:
                 self.subtitle_session.position = value
+            if self.subtitle_session or self.external_cues:
                 self.update_caption(value)
             self.positionChanged.emit()
             if abs(value - self.last_saved) >= 10:
                 self.remember()
             return
         if kind == 'seeked':
-            if self.subtitle_enabled:
+            if self.external_cues:
+                self.update_caption(value)
+            elif self.subtitle_enabled:
                 index = int(value // BLOCK_SECONDS)
                 session = self.subtitle_session
                 if session and not self.subtitle_error and (session.covers(index) or index == int(self._position // BLOCK_SECONDS)):
@@ -1167,6 +1328,25 @@ class Library(QObject):
                 self.accept_detail(*value)
             elif kind == 'probe':
                 self.show_feedback(value)
+            elif kind == 'health_item':
+                stopped, source_url, error = value
+                if stopped is not self.stop_health:
+                    continue
+                self._health['done'] += 1
+                if error:
+                    self._health['failed'] += 1
+                    self._health_failed_urls.add(source_url)
+                    self._telemetry['failures'][source_url] = error
+                else:
+                    self._health['ok'] += 1
+                    self._telemetry['failures'].pop(source_url, None)
+                done, total = self._health['done'], self._health['total']
+                self._health['busy'] = done < total
+                if self._health['busy']:
+                    self.show_feedback(f'批量测活中 {done} / {total}（可用 {self._health["ok"]}，失效 {self._health["failed"]}）…')
+                else:
+                    self.show_feedback(f'测活完成：可用 {self._health["ok"]} 个，失效 {self._health["failed"]} 个。')
+                self.searchChanged.emit()
             elif kind == 'manifest':
                 self._manifest_busy = False
                 manifest, error = value
@@ -1252,19 +1432,34 @@ class Library(QObject):
         if not self.playing:
             return
         key = self.playing['key']
-        if self.state == 'ended' or (self.duration and self._position >= self.duration - 3):
+        finished = self.state == 'ended' or (self.duration and self._position >= self.duration - 3)
+        if finished:
             self.history.pop(key, None)
+            saved_pos = 0.0
         elif self._position > 2:
             self.history.pop(key, None)
             self.history[key] = round(self._position, 2)
+            saved_pos = round(self._position, 2)
         else:
             return
+        entry = {
+            'key': key,
+            'title': self.playing['title'],
+            'address': self.playing['address'],
+            'local': bool(self.playing.get('local')),
+            'referer': str(self.playing.get('referer') or ''),
+            'position': saved_pos,
+            'duration': round(self.duration, 2) if self.duration else 0.0,
+        }
+        self.recent = [entry, *(item for item in self.recent if item['key'] != key)][:16]
+        self.recentChanged.emit()
         self.last_saved = self._position
         self.save()
 
     def save(self):
         self.store.update(sources=[asdict(source) for source in self._sources], disabled=sorted(self.disabled),
                           volume=self._volume, history=dict(list(self.history.items())[-300:]),
+                          recent=self.recent[:16],
                           subtitles={'mode': self.subtitle_mode, 'language': self.subtitle_language},
                           plugin_repos=list(self._repo_urls))
         temporary = None
@@ -1283,6 +1478,7 @@ class Library(QObject):
     def shutdown(self):
         self.stop_search.set()
         self.stop_detail.set()
+        self.stop_health.set()
         self.reset_subtitles()
         if self.player:
             self.remember()

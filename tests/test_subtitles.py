@@ -8,9 +8,12 @@ from unittest.mock import Mock, patch
 
 import av
 
-from playback import Playback
+from playback import Playback, build_tempo_filter
 from subtitle_models import SubtitleError, SubtitleRuntime, model_download_url
-from subtitles import CaptionBlock, SubtitleSession, align_cues, cache_key, read_block, save_block
+from subtitles import (
+    CaptionBlock, SubtitleSession, align_cues, cache_key, export_srt, parse_subtitle_file,
+    read_block, save_block,
+)
 
 
 class SubtitleDeviceTests(unittest.TestCase):
@@ -148,6 +151,25 @@ class SubtitleOptimizationTests(unittest.TestCase):
         player.show_frame(av.VideoFrame(3840, 2160, 'yuv420p'))
         _, width, height, _ = player.frames.get_nowait()
         self.assertEqual((width, height), (1920, 1080))
+
+    def test_srt_and_vtt_parse_and_export_roundtrip(self):
+        with TemporaryDirectory(dir=Path.cwd()) as directory:
+            root = Path(directory)
+            vtt = root / 'sample.vtt'
+            vtt.write_text('WEBVTT\n\n00:01.500 --> 00:04.250\n<i>第一行字幕</i>\n\n01:02:03.000 --> 01:02:05.500\n第二行\n', encoding='utf-8')
+            parsed = parse_subtitle_file(vtt)
+            self.assertEqual(parsed, ((1.5, 4.25, '第一行字幕'), (3723.0, 3725.5, '第二行')))
+
+            out_srt = root / 'exported.srt'
+            export_srt(parsed, out_srt)
+            reparsed = parse_subtitle_file(out_srt)
+            self.assertEqual(reparsed, parsed)
+
+    def test_build_tempo_filter_returns_none_at_1x_and_graph_at_other_rates(self):
+        self.assertIsNone(build_tempo_filter(1.0))
+        flt = build_tempo_filter(1.5)
+        self.assertIsNotNone(flt)
+        self.assertEqual(len(flt), 2)
 
 
 if __name__ == '__main__':

@@ -104,6 +104,40 @@ ApplicationWindow {
                  && ["playing", "paused", "ended"].includes(library.media.state)
         onActivated: library.togglePause()
     }
+    Shortcut {
+        sequence: "Left"
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+                 && ["playing", "paused"].includes(library.media.state)
+        onActivated: { library.seekBy(-10); window.wakeHud() }
+    }
+    Shortcut {
+        sequence: "Right"
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+                 && ["playing", "paused"].includes(library.media.state)
+        onActivated: { library.seekBy(10); window.wakeHud() }
+    }
+    Shortcut {
+        sequence: "Up"
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+                 && ["playing", "paused"].includes(library.media.state)
+        onActivated: { library.setVolume(library.volume + 5); window.wakeHud() }
+    }
+    Shortcut {
+        sequence: "Down"
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+                 && ["playing", "paused"].includes(library.media.state)
+        onActivated: { library.setVolume(library.volume - 5); window.wakeHud() }
+    }
+    Shortcut {
+        sequence: "M"
+        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened
+                 && ["playing", "paused"].includes(library.media.state)
+        onActivated: {
+            if (library.volume) { window.previousVolume = library.volume; library.setVolume(0) }
+            else library.setVolume(window.previousVolume)
+            window.wakeHud()
+        }
+    }
 
     FileDialog {
         id: fileDialog
@@ -364,12 +398,98 @@ ApplicationWindow {
                         }
 
                         ColumnLayout {
+                            id: recentPanel
+                            objectName: "recentPanel"
+                            anchors.fill: parent
+                            spacing: 8
+                            visible: searchResults.count === 0 && !library.searchState.searched && !library.searchState.busy && library.recentItems.length > 0
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 4
+                                Text { text: "最近观看"; color: Theme.muted; font.family: Theme.family; font.pixelSize: 12; font.weight: Font.Medium }
+                                Item { Layout.fillWidth: true }
+                                MotionButton {
+                                    touch: 26
+                                    text: "清空"
+                                    appearance: "quiet"
+                                    onClicked: library.clearRecent()
+                                }
+                            }
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                model: library.recentItems
+                                spacing: 5
+                                clip: true
+                                ScrollBar.vertical: SlimScrollBar {}
+                                delegate: ItemDelegate {
+                                    id: recentRow
+                                    required property var modelData
+                                    width: ListView.view.width - 8
+                                    implicitHeight: 56
+                                    padding: 9
+                                    hoverEnabled: true
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                    onClicked: library.playRecent(modelData.key)
+                                    background: Rectangle {
+                                        radius: Theme.radiusMd
+                                        color: recentRow.hovered ? Theme.panel : "transparent"
+                                        Behavior on color { ColorAnimation { duration: Theme.quick } }
+                                    }
+                                    contentItem: ColumnLayout {
+                                        spacing: 5
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Rectangle {
+                                                Layout.preferredWidth: 28; Layout.preferredHeight: 28; radius: 14
+                                                color: Theme.accentSoft
+                                                Glyph { anchors.centerIn: parent; width: 13; height: 13; name: "play"; ink: Theme.accent }
+                                            }
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 1
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: recentRow.modelData.title
+                                                    color: Theme.text; font.family: Theme.family; font.pixelSize: 12; font.weight: Font.Medium; elide: Text.ElideRight
+                                                }
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: (recentRow.modelData.local ? "本地视频" : "在线点播")
+                                                          + (recentRow.modelData.position > 0 ? "  ·  续播 " + window.timeText(recentRow.modelData.position) : "  ·  已看完")
+                                                    color: Theme.subdued; font.family: Theme.family; font.pixelSize: 10; elide: Text.ElideRight
+                                                }
+                                            }
+                                            MotionButton {
+                                                visible: recentRow.hovered
+                                                touch: 24; appearance: "quiet"; iconName: "close"; hint: "移除记录"
+                                                onClicked: library.removeRecent(recentRow.modelData.key)
+                                            }
+                                        }
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 2
+                                            radius: 1
+                                            visible: recentRow.modelData.duration > 0 && recentRow.modelData.position > 0
+                                            color: Theme.line
+                                            Rectangle {
+                                                width: parent.width * Math.min(1, recentRow.modelData.position / Math.max(1, recentRow.modelData.duration))
+                                                height: parent.height; radius: 1; color: Theme.accent
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.verticalCenterOffset: -24
                             spacing: 10
-                            opacity: searchResults.count === 0 ? 1 : 0
+                            opacity: searchResults.count === 0 && !recentPanel.visible ? 1 : 0
                             visible: opacity > 0
                             Behavior on opacity { NumberAnimation { duration: Theme.reveal } }
                             Rectangle {
@@ -711,6 +831,19 @@ ApplicationWindow {
                                     Layout.preferredWidth: 74; from: 0; to: 100; value: library.volume
                                     Accessible.name: "音量"
                                     onMoved: library.setVolume(Math.round(value))
+                                }
+                                MotionButton {
+                                    objectName: "speedButton"
+                                    touch: 32
+                                    text: Number(library.media.rate).toFixed(library.media.rate === 1 || library.media.rate === 2 ? 1 : 2).replace(/0$/, "") + "x"
+                                    hint: "播放倍速（点击切换 0.75x - 2.0x）"
+                                    appearance: "quiet"
+                                    activeDot: Math.abs(library.media.rate - 1.0) >= 0.01
+                                    onClicked: {
+                                        const rates = [1.0, 1.25, 1.5, 2.0, 0.75]
+                                        const idx = rates.findIndex(function(r) { return Math.abs(r - library.media.rate) < 0.02 })
+                                        library.setPlaybackRate(rates[(idx + 1) % rates.length])
+                                    }
                                 }
                                 MotionButton {
                                     objectName: "subtitleButton"

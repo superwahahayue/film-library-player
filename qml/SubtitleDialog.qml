@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Popup {
@@ -7,6 +8,21 @@ Popup {
     objectName: "subtitleDialog"
     readonly property var devices: ["auto", "cpu", "cuda"]
     readonly property var languages: ["", "ja", "en", "ko", "zh"]
+
+    FileDialog {
+        id: loadSubtitleDialog
+        title: "加载外挂字幕"
+        nameFilters: ["字幕文件 (*.srt *.vtt)", "所有文件 (*)"]
+        onAccepted: { library.loadSubtitleFile(selectedFile); popup.close() }
+    }
+    FileDialog {
+        id: exportSubtitleDialog
+        title: "导出 SRT 字幕"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "srt"
+        nameFilters: ["SRT 字幕 (*.srt)"]
+        onAccepted: library.exportSubtitles(selectedFile)
+    }
     width: Math.min(460, parent.width - 40)
     x: Math.round((parent.width - width) / 2)
     y: Math.round((parent.height - height) / 2)
@@ -112,16 +128,36 @@ Popup {
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
+            spacing: 6
+            MotionButton {
+                objectName: "loadSrtButton"
+                touch: 34
+                text: "外挂字幕"
+                appearance: "quiet"
+                hint: "加载本地 .srt 或 .vtt 字幕文件"
+                enabled: ["playing", "paused"].includes(library.media.state)
+                onClicked: loadSubtitleDialog.open()
+            }
+            MotionButton {
+                objectName: "exportSrtButton"
+                touch: 34
+                text: "导出 SRT"
+                appearance: "quiet"
+                hint: "将当前已生成字幕导出为 .srt 文件"
+                enabled: library.subtitles.canExport
+                onClicked: exportSubtitleDialog.open()
+            }
             Item { Layout.fillWidth: true }
             MotionButton {
                 objectName: "disableSubtitlesButton"
                 visible: library.subtitles.active
+                touch: 34
                 text: "关闭字幕"
                 onClicked: { library.disableSubtitles(); popup.close() }
             }
             MotionButton {
                 objectName: "enableSubtitlesButton"
+                touch: 34
                 text: library.subtitles.modelsReady ? "生成字幕" : "下载模型并生成"
                 appearance: "primary"
                 enabled: ["playing", "paused"].includes(library.media.state)
