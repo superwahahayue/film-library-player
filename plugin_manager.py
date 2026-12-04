@@ -25,6 +25,8 @@ REPO_SHORTCODES = {
     '官方': DEFAULT_REPO_URL,
     'cxxx': DEFAULT_REPO_URL,
     'jav': DEFAULT_REPO_URL,
+    'phisher': DEFAULT_REPO_URL,
+    'phisherrepo': DEFAULT_REPO_URL,
 }
 GITHUB_SHORTHAND_RE = re.compile(r'^(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)(?:@(?P<branch>[A-Za-z0-9_./-]+))?$')
 PLUGIN_ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,47}$')

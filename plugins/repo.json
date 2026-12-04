@@ -112,6 +112,39 @@
       "description": "HentaiCity 里番动漫库，自动提取主播放器 HLS 高清清单。",
       "url": "hentaicity.json",
       "sha256": "e1701f78bdb608bda6fdc60e4c24fbc8e0503fb2513eb7c8432a22098da545c1"
+    },
+    {
+      "id": "donghuastream",
+      "name": "Donghuastream",
+      "version": "1.0.0",
+      "category": "国漫动画",
+      "scope": "title",
+      "kind": "py_plugin",
+      "description": "Phisher Repo 国漫动画源，自动解析 OK.ru 1080p / 720p 直链。",
+      "url": "donghuastream.py",
+      "sha256": "55e0012eec96dc4f3ababc648c23b281c7c956b2125631a302c26a249e95d973"
+    },
+    {
+      "id": "animekhor",
+      "name": "Animekhor",
+      "version": "1.0.0",
+      "category": "国漫动画",
+      "scope": "title",
+      "kind": "py_plugin",
+      "description": "Phisher Repo 国漫番剧源，自动解析 OK.ru 1080p / 720p 直链。",
+      "url": "animekhor.py",
+      "sha256": "42068c0e296aef32f3d905f1854fd6558d81906fe02dbfcc76ff6231aaa1b276"
+    },
+    {
+      "id": "animexin",
+      "name": "Animexin",
+      "version": "1.0.0",
+      "category": "国漫动画",
+      "scope": "title",
+      "kind": "py_plugin",
+      "description": "Phisher Repo 国漫与动画电影源，自动解析 OK.ru 1080p / 720p 直链。",
+      "url": "animexin.py",
+      "sha256": "5e331e8d3b7154b28d676fe1002b8d68e69f74c58a3fb5d6ce82ac4ba66aae05"
     }
   ]
 }

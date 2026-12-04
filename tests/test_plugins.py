@@ -17,7 +17,7 @@ class PluginRepositoryTests(unittest.TestCase):
         manager = PluginManager(Path('unused'), bundled_dir)
         repo = manager.load_bundled_repo()
         self.assertIsNotNone(repo)
-        self.assertEqual(len(repo['plugins']), 10)
+        self.assertEqual(len(repo['plugins']), 13)
         for entry in repo['plugins']:
             file_path = bundled_dir / Path(entry.download_url).name
             self.assertTrue(file_path.is_file(), f'Missing {file_path}')
@@ -34,6 +34,7 @@ class PluginRepositoryTests(unittest.TestCase):
 
     def test_resolve_repo_candidates_supports_shortcodes_and_github_shorthand(self):
         self.assertEqual(resolve_repo_candidates('cxxx'), (DEFAULT_REPO_URL,))
+        self.assertEqual(resolve_repo_candidates('phisher'), (DEFAULT_REPO_URL,))
         self.assertEqual(resolve_repo_candidates('官方'), (DEFAULT_REPO_URL,))
         self.assertEqual(
             resolve_repo_candidates('alice/my-plugins'),
