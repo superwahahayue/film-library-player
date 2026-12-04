@@ -31,22 +31,36 @@
 
 客户端内置类似 CloudStream 的插件仓库管理机制，无需重新打包 EXE 即可添加新片源或修复站点改版：
 
-- **浏览与更新**：打开顶栏「片源管理」→ 切换到「插件仓库」页签，可浏览官方或自定义仓库的插件列表，支持按名称/分类筛选、一键安装、单个更新、全部更新和卸载。
-- **添加第三方仓库**：支持直接输入仓库短代码（如 `official`、`官方`、`cxxx`、`jav`）、GitHub 仓库简写（如 `作者/仓库名` 或 `作者/仓库名@分支`）或任意托管 `repo.json` 的 HTTP(S) 链接并点击「添加仓库」。已安装插件保存在 `%LOCALAPPDATA%\FilmLibrary\plugins\`，并支持 SHA-256 校验。
+- **浏览与更新**：打开顶栏「片源管理」→ 切换到「插件仓库」页签，可浏览官方或自定义仓库的插件列表，支持按名称/分类筛选、一键安装、单个更新、全部更新和卸载。安装后的插件会自动加入「已添加片源」并默认启用，卸载或移除时两边同步。
+- **添加仓库（支持短代码与简写）**：在「插件仓库」顶部输入框中，可直接输入以下任意形式并点击「添加仓库」：
+  - **仓库短代码**：`official`、`官方`、`cxxx`、`jav`、`phisher`、`phisherrepo`（均指向官方仓库 [plugins/repo.json](plugins/repo.json)）；
+  - **GitHub 仓库简写**：如 `superwahahayue/film-library-player` 或 `作者/仓库名@分支`（自动读取 `plugins/repo.json` 或根目录 `repo.json`）；
+  - **完整链接**：任意托管 `repo.json` 的 `https://` 地址。
+  - 已安装插件保存在 `%LOCALAPPDATA%\FilmLibrary\plugins\`，下载时自动校验 SHA-256。
+- **在另一台电脑上如何添加与同步**：
+  1. **已有支持「插件仓库」的新版 EXE**：无需重新打包。打开「片源管理 → 插件仓库」，点击顶部刷新图标即可直接同步 GitHub 上最新插件列表（共 13 个），点击「安装」或「全部更新」立即生效；也可手动输入 `official` / `phisher` 或 `superwahahayue/film-library-player` 触发同步。
+  2. **旧版 EXE 或从源码运行**：先在另一台电脑拉取最新代码并同步依赖后再启动或打包：
+     ```powershell
+     git pull origin main
+     .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+     .\.venv\Scripts\python.exe app.py
+     ```
+     （如需单文件程序，再运行 `build.cmd` 或 PyInstaller 命令重新打包即可。）
 - **两种插件形态**：
   1. **JSON 规则插件（`json_plugin`，推荐）**：纯配置声明 `origin`、`search_path`、`cards`/`link`/`title`/`json_items` 及可选 `regex_streams` 播放流正则，参考 [plugins/repo.json](plugins/repo.json) 和 `plugins/*.json`。
   2. **Python 脚本插件（`py_plugin`）**：暴露 `search(query, code, sdk, stopped=None)` 与 `resolve(page_url, sdk, stopped=None)`，可直接调用 [plugin_sdk.py](plugin_sdk.py) 提供的请求器、解压器与 HLS 转发能力，适合从开源 CloudStream Kotlin Provider 迁移复杂站点。
 
-## 内置网页片源
+## 官方插件与内置网页片源
 
-客户端内置 10 个可直接站内解析播放的纯 Python 网页片源适配器（首次运行或升级后自动加入「片源管理」，支持按名称或分类筛选，也可按需停用或移除）：
+官方插件仓库 [plugins/repo.json](plugins/repo.json) 目前共收录 **13 个** 实测可站内解析播放的纯 Python 网页适配器（其中前 10 个已内置并在首次运行或升级后自动加入「片源管理」，3 个国漫动画脚本插件可在「插件仓库」一键安装）：
 
-- **番号检索（6 个）**：JAVHd、JavGuru、Javtiful、MissAV、SuperJav、Vlxx（「自动」识别到番号或切换「番号」模式时优先查询）。
-- **综合视频（2 个）**：Eporner（官方 JSON 搜索接口 + 最高 4K/1080p MP4 多清晰度直链）、Xvideos（HLS 高清 + MP4 直链），同时支持关键词与番号搜索。
-- **里番动漫（2 个）**：Hanime（`hanime1.me` 多清晰度 MP4 直链）、HentaiCity（HLS 高清直链），同时支持关键词与番号搜索。
+- **番号检索（6 个，CXXX 适配）**：JAVHd、JavGuru、Javtiful、MissAV、SuperJav、Vlxx（「自动」识别到番号或切换「番号」模式时优先查询）。
+- **综合视频（2 个，CXXX 适配）**：Eporner（官方 JSON 搜索接口 + 最高 4K/1080p MP4 多清晰度直链）、Xvideos（HLS 高清 + MP4 直链），同时支持关键词与番号搜索。
+- **里番动漫（2 个，CXXX 适配）**：Hanime（`hanime1.me` 多清晰度 MP4 直链）、HentaiCity（HLS 高清直链），同时支持关键词与番号搜索。
+- **国漫动画（3 个，Phisher Repo 适配，脚本插件）**：Donghuastream、Animekhor、Animexin（支持关键词搜索，自动解析 OK.ru 1080p / 720p 直链并已通过 PyAV 实际解码验证）。
 
 - 选中结果后会自动解析站内播放线路；若站点拒绝访问或未返回直链，可点击详情栏「来源网页」在默认浏览器中打开原页面。
-- 网页搜索与解析规则见 [web_catalog.py](web_catalog.py) 和 [web_playback.py](web_playback.py)（参考 [CXXX 扩展](https://github.com/phisher98/CXXX)，纯 Python 适配器，无需导入 `.cs3` 扩展包）。
+- 网页搜索与解析规则见 [web_catalog.py](web_catalog.py)、[web_playback.py](web_playback.py) 及 `plugins/` 目录（参考 [CXXX](https://github.com/phisher98/CXXX) 与 [Phisher Repo](https://github.com/phisher98/cloudstream-extensions-phisher) 开源适配，无需导入 `.cs3` Android 扩展包）。
 - MissAV 等受保护的 HLS 流由 [hls_relay.py](hls_relay.py) 通过本机环回地址转发给 FFmpeg，并严格限制可访问的上游媒体域名；同样支持本地中文字幕。
 
 ## JSON 片源扩展
