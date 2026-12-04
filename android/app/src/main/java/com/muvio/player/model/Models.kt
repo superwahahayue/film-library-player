@@ -99,7 +99,11 @@ data class DownloadRecord(
     val status: String = "下载中",
     val progress: Int = 0,
     val localUri: String = "",
-)
+    val downloadKey: String = "",
+) {
+    val recordKey: String get() = downloadKey.ifBlank { "legacy:$id" }
+    val canPlay: Boolean get() = status == "已完成" && (downloadKey.isNotBlank() || localUri.isNotBlank())
+}
 
 data class PlayingMedia(
     val title: String,
@@ -108,4 +112,5 @@ data class PlayingMedia(
     val poster: String = "",
     val startPositionMs: Long = 0L,
     val historyKey: String = "",
+    val downloadKey: String = "",
 )

@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.muvio.player.model.FilmGroup
 import com.muvio.player.model.SearchMode
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -719,6 +720,12 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
 
 @Composable
 private fun DownloadsTab(state: MuvioUiState, vm: MuvioViewModel) {
+    LaunchedEffect(vm) {
+        while (true) {
+            vm.refreshDownloads()
+            delay(1000)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -726,7 +733,7 @@ private fun DownloadsTab(state: MuvioUiState, vm: MuvioViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("下载管理（保存至 Downloads/Muvio）", color = MuvioColors.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("下载管理（支持离线播放）", color = MuvioColors.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
             IconButton(onClick = { vm.refreshDownloads() }) {
                 Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = MuvioColors.Accent)
             }
@@ -737,7 +744,7 @@ private fun DownloadsTab(state: MuvioUiState, vm: MuvioViewModel) {
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.downloads, key = { "${it.id}-${it.url}" }) { rec ->
+                items(state.downloads, key = { it.recordKey }) { rec ->
                     Surface(color = MuvioColors.Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -751,9 +758,22 @@ private fun DownloadsTab(state: MuvioUiState, vm: MuvioViewModel) {
                                 modifier = Modifier.fillMaxWidth().height(3.dp),
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (rec.localUri.isNotBlank()) {
-                                    TextButton(onClick = { vm.playLocalUri(rec.localUri, rec.title) }) {
+                                if (rec.canPlay) {
+                                    TextButton(onClick = { vm.playDownload(rec) }) {
                                         Text("播放", color = MuvioColors.Accent)
+                                    }
+                                }
+                                if (rec.downloadKey.isNotBlank() && rec.status in setOf("下载中", "排队中")) {
+                                    TextButton(onClick = { vm.pauseDownload(rec) }) { Text("暂停") }
+                                }
+                                if (rec.status in setOf("已暂停", "失败", "需重新下载", "文件不可用") ||
+                                    (rec.downloadKey.isBlank() && rec.status == "等待网络")) {
+                                    TextButton(onClick = { vm.resumeDownload(rec) }) {
+                                        Text(when {
+                                            rec.downloadKey.isBlank() -> "重新下载"
+                                            rec.status == "失败" -> "重试"
+                                            else -> "继续"
+                                        })
                                     }
                                 }
                                 TextButton(onClick = { vm.removeDownload(rec) }) {

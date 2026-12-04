@@ -7,17 +7,13 @@ import com.muvio.player.model.WatchRecord
 import org.json.JSONArray
 import org.json.JSONObject
 
-class AppStore(context: Context) {
+class AppStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("muvio_store_v1", Context.MODE_PRIVATE)
 
     fun loadSources(defaults: List<SourceItem>): List<SourceItem> {
         val raw = prefs.getString("sources", null)
-        if (raw.isNullOrBlank()) {
-            saveSources(defaults)
-            return defaults
-        }
-        return runCatching {
-            val arr = JSONArray(raw)
+        val saved = raw?.takeIf { it.isNotBlank() }?.let { value -> runCatching {
+            val arr = JSONArray(value)
             val list = mutableListOf<SourceItem>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -38,8 +34,21 @@ class AppStore(context: Context) {
                     )
                 }
             }
-            if (list.isEmpty()) defaults else list
-        }.getOrElse { defaults }
+            list
+        }.getOrNull() }
+        val sources = saved ?: defaults
+        if (prefs.getBoolean("default_catalog_seeded", false)) return sources
+        val catalog = runCatching {
+            context.assets.open("sources.json").bufferedReader(Charsets.UTF_8).use {
+                CatalogEngine.parseSourceList(it.readText())
+            }
+        }.getOrDefault(emptyList())
+        if (catalog.isEmpty()) return sources
+        val known = sources.mapTo(mutableSetOf()) { CatalogEngine.httpUrl(it.url) }
+        return (sources + catalog.filter { known.add(it.url) }).also {
+            saveSources(it)
+            prefs.edit().putBoolean("default_catalog_seeded", true).apply()
+        }
     }
 
     fun saveSources(sources: List<SourceItem>) {

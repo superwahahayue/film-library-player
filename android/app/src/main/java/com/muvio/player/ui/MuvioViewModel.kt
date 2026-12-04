@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.muvio.player.data.AppStore
 import com.muvio.player.data.CatalogEngine
+import com.muvio.player.data.OfflineDownloads
 import com.muvio.player.data.VideoDownloader
 import com.muvio.player.model.DownloadRecord
 import com.muvio.player.model.FilmGroup
@@ -25,8 +26,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import org.json.JSONArray
-import org.json.JSONObject
 
 data class MuvioUiState(
     val query: String = "",
@@ -55,12 +54,14 @@ data class MuvioUiState(
 class MuvioViewModel(application: Application) : AndroidViewModel(application) {
     private val store = AppStore(application)
     private val downloader = VideoDownloader(application)
+    private val offline by lazy { OfflineDownloads.get(application) }
+    private var legacyDownloads = store.loadDownloads()
 
     private val _state = MutableStateFlow(
         MuvioUiState(
             sources = store.loadSources(CatalogEngine.defaultSources()),
             history = store.loadHistory(),
-            downloads = store.loadDownloads(),
+            downloads = legacyDownloads,
         )
     )
     val state: StateFlow<MuvioUiState> = _state.asStateFlow()
@@ -303,6 +304,12 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playHistory(rec: WatchRecord) {
+        if (rec.key.startsWith("download:")) {
+            val id = rec.key.removePrefix("download:")
+            val match = runCatching { offline.records().firstOrNull { it.downloadKey == id && it.canPlay } }.getOrNull()
+            if (match == null) toast("离线视频已移除或不可用") else playDownload(match)
+            return
+        }
         _state.update {
             it.copy(
                 playing = PlayingMedia(
@@ -340,19 +347,8 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
         val existing = _state.value.sources.map { it.url }.toMutableSet()
         val added = mutableListOf<SourceItem>()
         if (text.startsWith("{") || text.startsWith("[")) {
-            runCatching {
-                val arr = if (text.startsWith("[")) JSONArray(text) else {
-                    val o = JSONObject(text)
-                    o.optJSONArray("sources") ?: o.optJSONArray("sites") ?: JSONArray()
-                }
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val u = CatalogEngine.httpUrl(o.optString("url").ifBlank { o.optString("api") })
-                    val n = o.optString("name").trim().ifEmpty { u }
-                    if (u.isNotEmpty() && existing.add(u)) {
-                        added.add(SourceItem(n, u, o.optString("kind", "maccms"), o.optString("category")))
-                    }
-                }
+            runCatching { CatalogEngine.parseSourceList(text) }.onSuccess { entries ->
+                added.addAll(entries.filter { existing.add(it.url) })
             }
         } else {
             val u = CatalogEngine.httpUrl(text)
@@ -410,29 +406,66 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
             toast("无法下载该地址")
             return
         }
-        if (".m3u8" in clean.lowercase()) {
-            toast("已提交下载（注：HLS 分片流建议直接在线播放，MP4 直链可完整离线保存）")
+        if (runCatching { offline.records().any { it.url == clean } }.getOrDefault(false)) {
+            toast("下载列表已包含这个视频。")
+            return
         }
-        runCatching { downloader.enqueue(title, clean, referer) }
-            .onSuccess { rec ->
-                val next = listOf(rec) + _state.value.downloads
-                store.saveDownloads(next)
-                _state.update { it.copy(downloads = next) }
-                toast("已开始下载：$title")
-            }
-            .onFailure { toast("下载启动失败：${it.message}") }
+        startOfflineDownload(title, clean, referer)
     }
 
+    private fun startOfflineDownload(title: String, url: String, referer: String = ""): Boolean =
+        runCatching { offline.enqueue(title, url, referer) }
+            .onSuccess { toast("已提交下载") }
+            .onFailure { toast("下载启动失败：" + it.message) }.isSuccess
+
     fun refreshDownloads() {
-        val updated = downloader.refresh(_state.value.downloads)
-        store.saveDownloads(updated)
-        _state.update { it.copy(downloads = updated) }
+        val refreshed = downloader.refresh(legacyDownloads)
+        if (refreshed != legacyDownloads) {
+            legacyDownloads = refreshed
+            store.saveDownloads(refreshed)
+        }
+        val records = runCatching { offline.records() }.getOrElse { return }
+        _state.update { it.copy(downloads = records + refreshed) }
+    }
+
+    fun pauseDownload(rec: DownloadRecord) {
+        runCatching { offline.pause(rec.downloadKey) }
+            .onFailure { toast("无法暂停下载：" + it.message) }
+    }
+
+    fun resumeDownload(rec: DownloadRecord) {
+        if (rec.downloadKey.isNotBlank()) {
+            runCatching { offline.resume(rec.downloadKey) }
+                .onFailure { toast("无法继续下载：" + it.message) }
+        } else if (startOfflineDownload(rec.title, rec.url)) {
+            // Old system downloads cannot transfer their partial data to Media3.
+            removeDownload(rec)
+        }
+    }
+
+    fun playDownload(rec: DownloadRecord) {
+        if (!rec.canPlay) return
+        if (rec.downloadKey.isBlank()) {
+            playLocalUri(rec.localUri, rec.title)
+            return
+        }
+        val historyKey = "download:" + rec.downloadKey
+        val position = _state.value.history.firstOrNull { it.key == historyKey }?.positionMs ?: 0L
+        _state.update { it.copy(playing = PlayingMedia(
+            title = rec.title, url = rec.url, startPositionMs = position,
+            historyKey = historyKey, downloadKey = rec.downloadKey,
+        )) }
     }
 
     fun removeDownload(rec: DownloadRecord) {
+        if (rec.downloadKey.isNotBlank()) {
+            runCatching { offline.remove(rec.downloadKey) }
+                .onFailure { toast("无法移除下载：" + it.message) }
+            return
+        }
         downloader.cancel(rec.id)
-        val next = _state.value.downloads.filterNot { it.id == rec.id && it.url == rec.url }
-        store.saveDownloads(next)
-        _state.update { it.copy(downloads = next) }
+        legacyDownloads = legacyDownloads.filterNot { it.recordKey == rec.recordKey }
+        store.saveDownloads(legacyDownloads)
+        _state.update { state -> state.copy(downloads = state.downloads.filterNot { it.recordKey == rec.recordKey }) }
     }
 }

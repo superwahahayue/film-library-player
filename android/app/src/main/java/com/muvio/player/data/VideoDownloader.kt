@@ -2,48 +2,10 @@ package com.muvio.player.data
 
 import android.app.DownloadManager
 import android.content.Context
-import android.net.Uri
-import android.os.Environment
 import com.muvio.player.model.DownloadRecord
-import java.net.URI
 
 class VideoDownloader(private val context: Context) {
     private val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-
-    fun enqueue(title: String, url: String, referer: String = ""): DownloadRecord {
-        val safeName = title.replace(Regex("""[<>:"/\\|?*\x00-\x1f]+"""), " ").trim().take(80).ifEmpty { "muvio_video" }
-        val ext = when {
-            ".m3u8" in url.lowercase() -> ".m3u8"
-            ".webm" in url.lowercase() -> ".webm"
-            ".mkv" in url.lowercase() -> ".mkv"
-            else -> ".mp4"
-        }
-        val fileName = "$safeName$ext"
-        val req = DownloadManager.Request(Uri.parse(url))
-            .setTitle(title)
-            .setDescription("幕影 · Muvio 视频下载")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Muvio/$fileName")
-            .addRequestHeader("User-Agent", CatalogEngine.USER_AGENT)
-        if (referer.isNotBlank()) {
-            req.addRequestHeader("Referer", referer)
-            runCatching {
-                val u = URI(referer)
-                if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) {
-                    req.addRequestHeader("Origin", "${u.scheme}://${u.host}")
-                }
-            }
-        }
-        val id = manager.enqueue(req)
-        return DownloadRecord(
-            id = id,
-            title = title,
-            url = url,
-            fileName = fileName,
-            status = "下载中",
-            progress = 0,
-        )
-    }
 
     fun refresh(records: List<DownloadRecord>): List<DownloadRecord> {
         if (records.isEmpty()) return records
@@ -52,16 +14,19 @@ class VideoDownloader(private val context: Context) {
             val query = DownloadManager.Query().setFilterById(rec.id)
             runCatching {
                 manager.query(query)?.use { cursor ->
-                    if (!cursor.moveToFirst()) return@runCatching rec
+                    if (!cursor.moveToFirst()) return@runCatching rec.copy(status = "失败", localUri = "")
                     val statusInt = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
                     val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
                     val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                    val localUri = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)).orEmpty()
+                    val manifestOnly = OfflineDownloads.isHls(rec.url) || rec.fileName.endsWith(".m3u8", ignoreCase = true)
+                    val localUri = if (statusInt == DownloadManager.STATUS_SUCCESSFUL && !manifestOnly) {
+                        manager.getUriForDownloadedFile(rec.id)?.toString().orEmpty()
+                    } else ""
                     val pct = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else rec.progress
                     val label = when (statusInt) {
-                        DownloadManager.STATUS_SUCCESSFUL -> "已完成"
+                        DownloadManager.STATUS_SUCCESSFUL -> if (manifestOnly) "需重新下载" else if (localUri.isEmpty()) "文件不可用" else "已完成"
                         DownloadManager.STATUS_FAILED -> "失败"
-                        DownloadManager.STATUS_PAUSED -> "已暂停"
+                        DownloadManager.STATUS_PAUSED -> "等待网络"
                         DownloadManager.STATUS_PENDING -> "排队中"
                         else -> "下载中"
                     }

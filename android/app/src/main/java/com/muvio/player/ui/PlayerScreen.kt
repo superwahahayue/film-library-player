@@ -48,11 +48,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.muvio.player.data.CatalogEngine
+import com.muvio.player.data.OfflineDownloads
 import com.muvio.player.model.PlayingMedia
 import java.net.URI
 
@@ -69,7 +71,13 @@ fun PlayerScreen(
     var speed by remember { mutableFloatStateOf(1.0f) }
     var subtitleUri by remember { mutableStateOf<Uri?>(null) }
 
-    val exoPlayer = remember(media.url, media.referer) {
+    val offline = remember(media.downloadKey) {
+        media.downloadKey.takeIf(String::isNotBlank)?.let { OfflineDownloads.get(context) }
+    }
+    val baseItem = remember(media.url, media.downloadKey) {
+        offline?.completedRequest(media.downloadKey)?.toMediaItem() ?: MediaItem.fromUri(media.url)
+    }
+    val exoPlayer = remember(media.url, media.referer, media.downloadKey) {
         val headers = mutableMapOf("User-Agent" to CatalogEngine.USER_AGENT)
         if (media.referer.isNotBlank()) {
             headers["Referer"] = media.referer
@@ -82,12 +90,14 @@ fun PlayerScreen(
         }
         val httpFactory = OkHttpDataSource.Factory(CatalogEngine.httpClient)
             .setDefaultRequestProperties(headers)
-        val sourceFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(httpFactory)
+        val dataSourceFactory = offline?.playbackFactory(media.downloadKey)
+            ?: DefaultDataSource.Factory(context, httpFactory)
+        val sourceFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(sourceFactory)
             .build()
             .apply {
-                setMediaItem(MediaItem.fromUri(media.url))
+                setMediaItem(baseItem)
                 if (media.startPositionMs > 0L) seekTo(media.startPositionMs)
                 prepare()
                 playWhenReady = true
@@ -104,8 +114,7 @@ fun PlayerScreen(
                 .setLanguage("zh")
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                 .build()
-            val item = MediaItem.Builder()
-                .setUri(media.url)
+            val item = baseItem.buildUpon()
                 .setSubtitleConfigurations(listOf(sub))
                 .build()
             exoPlayer.setMediaItem(item, pos)
@@ -196,8 +205,10 @@ fun PlayerScreen(
                 )
             }
             if (media.url.startsWith("http")) {
-                IconButton(onClick = { onDownload(media.title, media.url, media.referer) }) {
-                    Icon(Icons.Default.Download, contentDescription = "下载", tint = MuvioColors.Text)
+                if (media.downloadKey.isBlank() && Uri.parse(media.url).scheme in setOf("http", "https")) {
+                    IconButton(onClick = { onDownload(media.title, media.url, media.referer) }) {
+                        Icon(Icons.Default.Download, contentDescription = "下载", tint = MuvioColors.Text)
+                    }
                 }
             }
             IconButton(onClick = {

@@ -4,7 +4,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val bundledCatalogAssets = layout.buildDirectory.dir("generated/assets/defaultCatalog")
+val bundleDefaultCatalog by tasks.registering(Sync::class) {
+    from(rootProject.file("../sources.json"))
+    into(bundledCatalogAssets)
+}
+tasks.named("preBuild").configure { dependsOn(bundleDefaultCatalog) }
+
 android {
+    sourceSets.getByName("main").assets.srcDir(bundledCatalogAssets)
     namespace = "com.muvio.player"
     compileSdk = 35
 
@@ -12,8 +20,8 @@ android {
         applicationId = "com.muvio.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     buildTypes {

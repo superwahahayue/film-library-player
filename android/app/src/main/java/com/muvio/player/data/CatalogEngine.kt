@@ -69,6 +69,30 @@ object CatalogEngine {
         )
     }
 
+    fun parseSourceList(text: String): List<SourceItem> {
+        val clean = text.trim().removePrefix("\uFEFF")
+        val rows = if (clean.startsWith("[")) JSONArray(clean) else {
+            val root = JSONObject(clean)
+            root.optJSONArray("sources") ?: root.optJSONArray("sites") ?: JSONArray()
+        }
+        return buildList {
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val url = httpUrl(row.optString("url").ifBlank { row.optString("api") })
+                val kind = row.optString("kind", "maccms")
+                if (url.isEmpty() || kind !in setOf("maccms", "json")) continue
+                add(SourceItem(
+                    name = row.optString("name").trim().ifBlank { url },
+                    url = url,
+                    kind = kind,
+                    category = row.optString("category").ifBlank { "影视" },
+                    enabled = row.optBoolean("enabled", true),
+                    detailUrl = httpUrl(row.optString("detail_url").ifBlank { row.optString("detailUrl") }),
+                ))
+            }
+        }
+    }
+
     fun normalizeCode(raw: String?): String {
         val text = raw?.trim()?.uppercase() ?: return ""
         val m = codeRegex.matchEntire(text) ?: return ""
