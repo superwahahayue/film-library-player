@@ -145,6 +145,17 @@
       "description": "Phisher Repo 国漫与动画电影源，自动解析 OK.ru 1080p / 720p 直链。",
       "url": "animexin.py",
       "sha256": "27ad70e176e4742661104a1666250448ee83b66b74959dcdeb38dcd7090706f2"
+    },
+    {
+      "id": "7sefun",
+      "name": "七色番",
+      "version": "1.0.0",
+      "category": "中字番剧",
+      "scope": "title",
+      "kind": "py_plugin",
+      "description": "KazumiRules 中文番剧源，支持高清 1080p 直链 MP4 播放与封面海报。",
+      "url": "7sefun.py",
+      "sha256": "4de8688e2b5105d450056890038b0d18cff89ebe8508551c2a9c1699f72c8551"
     }
   ]
 }
