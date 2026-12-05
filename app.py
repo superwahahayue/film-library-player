@@ -21,7 +21,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from catalog import (
     Film, LEGACY_WEB_ORIGINS, SCRIPT_PLUGINS, WEB_SITES, WEB_SOURCES, details, episode_identity,
     fetch_manifest, find_web_url_by_plugin_id, http_url, import_sources, is_direct_media,
-    normalize_code, probe_source, search, title_key,
+    match_relevance, normalize_code, probe_source, search, title_key,
 )
 from downloader import DownloadManager, default_download_dir, reveal_in_explorer
 from playback import Playback
@@ -107,6 +107,7 @@ class ResultsModel(QAbstractListModel):
         self.rows.clear()
         self.ordering.clear()
         self.groups.clear()
+        self.raw_query = query
         self.query = title_key(query)
         self.code = code
         self.endResetModel()
@@ -125,7 +126,10 @@ class ResultsModel(QAbstractListModel):
                     roles.append(self.FilmPoster)
                 self.dataChanged.emit(row, row, roles)
         else:
-            order = (name != self.query, name, film.year)
+            tier = match_relevance(film.title, getattr(self, 'raw_query', self.query),
+                                   code=self.code, film_code=film.code)
+            rank = tier if tier is not None else 9
+            order = (rank, len(name), name, film.year)
             row = bisect_left(self.ordering, order)
             self.beginInsertRows(QModelIndex(), row, row)
             self.ordering.insert(row, order)

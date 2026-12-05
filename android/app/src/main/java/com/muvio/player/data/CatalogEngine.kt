@@ -99,9 +99,12 @@ object CatalogEngine {
         return formatCode(m)
     }
 
+    private fun extractCodes(text: String): Set<String> =
+        codeRegex.findAll(text.uppercase()).map { formatCode(it) }.toSet()
+
     private fun extractFirstCode(text: String): String {
-        val m = codeRegex.find(text.uppercase()) ?: return ""
-        return formatCode(m)
+        val codes = extractCodes(text)
+        return if (codes.size == 1) codes.first() else ""
     }
 
     private fun formatCode(m: MatchResult): String {
@@ -112,6 +115,31 @@ object CatalogEngine {
 
     fun titleKey(text: String): String =
         text.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), "")
+
+    fun queryTokens(text: String): List<String> =
+        text.split(Regex("""[\s·\-_/|:：,，、]+"""))
+            .map { titleKey(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    /** Return relevance tier (0=best .. 3=multi-token match) or null if irrelevant. */
+    fun matchRelevance(title: String, query: String, code: String = "", filmCode: String = "", pageUrl: String = ""): Int? {
+        if (title.isBlank()) return null
+        if (code.isNotBlank()) {
+            if (filmCode == code) return 0
+            if (code in extractCodes(title) || (pageUrl.isNotBlank() && code in extractCodes(pageUrl))) return 1
+            return null
+        }
+        val qKey = titleKey(query)
+        val tKey = titleKey(title)
+        if (qKey.isEmpty() || tKey.isEmpty()) return null
+        if (tKey == qKey) return 0
+        if (tKey.startsWith(qKey)) return 1
+        if (qKey in tKey) return 2
+        val tokens = queryTokens(query)
+        if (tokens.size > 1 && tokens.all { it in tKey }) return 3
+        return null
+    }
 
     fun httpUrl(raw: String?): String {
         val s = raw?.trim().orEmpty()
@@ -150,11 +178,19 @@ object CatalogEngine {
     }
 
     fun searchSource(source: SourceItem, query: String, code: String): List<FilmItem> {
-        return when (source.kind) {
+        val raw = when (source.kind) {
             "web" -> searchWeb(source, query, code)
             "json" -> searchCustomJson(source, query)
             else -> searchMacCms(source, query, code)
         }
+        return raw.mapNotNull { film ->
+            val tier = matchRelevance(film.title, query, code = code, filmCode = film.code, pageUrl = film.pageUrl)
+                ?: return@mapNotNull null
+            val normalized = if (code.isNotBlank()) film.copy(code = code) else film
+            Triple(tier, titleKey(normalized.title).length, normalized)
+        }.sortedWith(compareBy({ it.first }, { it.second }))
+            .map { it.third }
+            .take(40)
     }
 
     private fun searchMacCms(source: SourceItem, query: String, code: String): List<FilmItem> {

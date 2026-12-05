@@ -272,6 +272,41 @@ def title_key(value):
     return re.sub(r'[^\w]+', '', unicodedata.normalize('NFKC', value).casefold())
 
 
+QUERY_SPLIT = re.compile(r'[\s·\-_/|:：,，、]+')
+
+
+def query_tokens(value):
+    return tuple(dict.fromkeys(tok for part in QUERY_SPLIT.split(value or '') if (tok := title_key(part))))
+
+
+def match_relevance(title, query, *, code='', film_code=''):
+    """Return relevance tier (0=best .. 3=token match) or None if irrelevant."""
+    if not title:
+        return None
+    if code:
+        if film_code == code:
+            return 0
+        if not film_code and code in title_codes(title):
+            return 1
+        return None
+    q_key = title_key(query)
+    if not q_key:
+        return None
+    t_key = title_key(title)
+    if not t_key:
+        return None
+    if t_key == q_key:
+        return 0
+    if t_key.startswith(q_key):
+        return 1
+    if q_key in t_key:
+        return 2
+    tokens = query_tokens(query)
+    if len(tokens) > 1 and all(tok in t_key for tok in tokens):
+        return 3
+    return None
+
+
 CODE_SEPARATOR = r'[\s_\-‐‑‒–—―−]*'
 CODE_BODY = (
     rf'(?P<fc2>FC2){CODE_SEPARATOR}(?:PPV{CODE_SEPARATOR})?(?P<ppv>[0-9]{{4,10}})'
@@ -520,7 +555,6 @@ def probe_source(source):
 
 
 def search(source, query, *, code=None, stopped=None):
-    query_key = title_key(query)
     if code is None:
         code = normalize_code(query)
     provider = PROVIDERS[source.kind]
@@ -536,15 +570,16 @@ def search(source, query, *, code=None, stopped=None):
                 last_error = error
                 continue
             succeeded = True
-            if code:
-                matches = [replace(film, code=code) for film in films if film.title and
-                           (film.code == code or (not film.code and code in title_codes(film.title)))]
-            else:
-                matches = [film for film in films if film.title and query_key in title_key(film.title)]
-                if not matches and source.kind in ('web', 'plugin'):
-                    matches = [film for film in films if film.title][:20]
-            if matches:
-                return matches[:40]
+            ranked = []
+            for film in films:
+                tier = match_relevance(film.title, query, code=code, film_code=film.code)
+                if tier is None:
+                    continue
+                matched = replace(film, code=code) if code else film
+                ranked.append((tier, len(title_key(matched.title)), matched))
+            if ranked:
+                ranked.sort(key=lambda item: (item[0], item[1]))
+                return [item[2] for item in ranked[:40]]
         if not succeeded and last_error:
             raise last_error
     return []

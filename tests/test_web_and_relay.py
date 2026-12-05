@@ -178,5 +178,38 @@ class HlsRelayTests(unittest.TestCase):
             relay.close()
 
 
+class SearchRelevanceTests(unittest.TestCase):
+    def test_web_search_rejects_unrelated_fallback_items(self):
+        eporner = next(src for src in catalog.WEB_SOURCES if src.name == 'Eporner')
+        fake_json = (
+            '{"videos":['
+            '{"title":"Totally Unrelated English Clip","url":"https://www.eporner.com/video-1/clip"},'
+            '{"title":"Another Random Video","url":"https://www.eporner.com/video-2/clip"}'
+            ']}'
+        ).encode('utf-8')
+        with patch.object(catalog, 'fetch_body', return_value=fake_json):
+            self.assertEqual(catalog.search(eporner, '凡人修仙传', code=''), [])
+
+    def test_relevance_tiers_and_multitoken_matching(self):
+        self.assertEqual(catalog.match_relevance('鬼灭之刃', '鬼灭之刃'), 0)
+        self.assertEqual(catalog.match_relevance('鬼灭之刃 柱训练篇', '鬼灭之刃'), 1)
+        self.assertEqual(catalog.match_relevance('剧场版 鬼灭之刃', '鬼灭之刃'), 2)
+        self.assertEqual(catalog.match_relevance('鬼灭之刃 游郭篇', '鬼灭 游郭'), 3)
+        self.assertIsNone(catalog.match_relevance('火影忍者', '鬼灭之刃'))
+        self.assertIsNone(catalog.match_relevance('无番号推荐视频', 'ABC-123', code='ABC-123'))
+        self.assertEqual(catalog.match_relevance('ABC-123 示例', 'ABC-123', code='ABC-123', film_code='ABC-123'), 0)
+
+        src = catalog.Source('Demo', 'https://demo.example/api', 'maccms')
+        payload = [
+            {'vod_id': '1', 'vod_name': '完全无关的推荐片'},
+            {'vod_id': '2', 'vod_name': '100个关于鬼灭之刃的冷知识'},
+            {'vod_id': '3', 'vod_name': '鬼灭之刃 柱训练篇'},
+            {'vod_id': '4', 'vod_name': '鬼灭之刃'},
+        ]
+        with patch.object(catalog, 'fetch_items', return_value=payload):
+            films = catalog.search(src, '鬼灭之刃', code='')
+        self.assertEqual([f.title for f in films], ['鬼灭之刃', '鬼灭之刃 柱训练篇', '100个关于鬼灭之刃的冷知识'])
+
+
 if __name__ == '__main__':
     unittest.main()

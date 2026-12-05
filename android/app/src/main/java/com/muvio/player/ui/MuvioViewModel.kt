@@ -168,7 +168,21 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
                                         bucket.add(film)
                                     }
                                 }
-                                val snapshot = grouped.entries.map { (k, v) -> FilmGroup(k, v.toList()) }
+                                val snapshot = grouped.entries
+                                    .map { (k, v) -> FilmGroup(k, v.toList()) }
+                                    .sortedWith(
+                                        compareBy<FilmGroup>(
+                                            { g ->
+                                                CatalogEngine.matchRelevance(
+                                                    g.primary.title, raw,
+                                                    code = code, filmCode = g.primary.code, pageUrl = g.primary.pageUrl
+                                                ) ?: 9
+                                            },
+                                            { -it.providerCount },
+                                            { CatalogEngine.titleKey(it.primary.title).length },
+                                            { CatalogEngine.titleKey(it.primary.title) },
+                                        )
+                                    )
                                 _state.update {
                                     it.copy(searchDone = it.searchDone + 1, results = snapshot)
                                 }
