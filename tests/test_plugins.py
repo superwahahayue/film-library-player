@@ -17,7 +17,7 @@ class PluginRepositoryTests(unittest.TestCase):
         manager = PluginManager(Path('unused'), bundled_dir)
         repo = manager.load_bundled_repo()
         self.assertIsNotNone(repo)
-        self.assertEqual(len(repo['plugins']), 14)
+        self.assertEqual(len(repo['plugins']), 11)
         for entry in repo['plugins']:
             file_path = bundled_dir / Path(entry.download_url).name
             self.assertTrue(file_path.is_file(), f'Missing {file_path}')

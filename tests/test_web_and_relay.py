@@ -140,9 +140,6 @@ class WebPlaybackTests(unittest.TestCase):
             streams = resolve_media('Hanime', 'https://hanime1.me/watch?v=42')
         self.assertEqual(streams[0].label, '720p')
 
-        hc = next(s for s in SITES if s.name == 'HentaiCity')
-        hc_html = '<div class="outer-item"><a class="video-title" href="/video/demo">Demo Hentai</a></div>'
-        self.assertEqual(list(hc.results(hc_html)), [('Demo Hentai', '/video/demo')])
         hc_watch = '<video><source src="https://cdn.hentaicity.com/trailer.mp4"></video><script>var s="https://hls.hentaicity.com/_hls/demo/master.m3u8";</script>'
         with patch('web_playback.PlaybackPage.read', return_value=('https://www.hentaicity.com/video/demo', hc_watch)):
             streams = resolve_media('HentaiCity', 'https://www.hentaicity.com/video/demo')

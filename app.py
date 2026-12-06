@@ -33,6 +33,32 @@ from subtitles import BLOCK_SECONDS, SubtitleSession, export_srt, parse_subtitle
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FilmLibrary' / 'settings.json'
+RETIRED_LEGACY_URLS = frozenset({
+    'http://vod-demo.onrender.com/pubdovod.php',
+    'http://39kan.com/api.php/provide/vod',
+    'http://vipmv.cc/api.php/provide/vod',
+    'http://tangrenjie.tv/api.php/provide/vod',
+    'http://tangrenjie.tv/api.php/provide/vod/at/xm',
+    'http://api.kuapi.cc/api.php/provide/vod',
+    'http://kudian10.com/api.php/provide/vod',
+    'http://collect.wolongzyw.com/api.php/provide/vod',
+    'http://api.ykapi.net/api.php/provide/vod',
+    'http://apittzy.com/api.php/provide/vod',
+    'http://sdzyapi.com/api.php/provide/vod/from/sdm3u8',
+    'http://sdzyapi.com/api.php/provide/vod',
+    'http://aosikazy.com/api.php/provide/vod',
+    'http://api.apilyzy.com/api.php/provide/vod',
+    'http://m3u8.bdxzyapi.com/api.php/provide/vod',
+    'http://m3u8.apiyhzy.com/api.php/provide/vod',
+    'http://feisuzy.com/api.php/provide/vod',
+    'http://api.apibdzy.com/api.php/provide/vod',
+    'http://www.zzrhgg.com/api.php/provide/vod',
+    'http://prinevillesda.org/api.php/provide/vod',
+    'http://hongniuzy2.com/api.php/provide/vod/from/hnm3u8',
+    'http://cj.lziapi.com/api.php/provide/vod/from/lzm3u8',
+    'http://jyzyapi.com/provide/vod/from/jinyingm3u8',
+    'http://api.guangsuapi.com/api.php/provide/vod/from/gsm3u8',
+})
 
 
 def subtitle_model_path(settings_path, custom_dir=''):
@@ -207,6 +233,21 @@ class Library(QObject):
         self.plugin_manager = PluginManager(settings_path.parent / 'plugins', HERE / 'plugins')
         self.plugin_manager.load_installed()
         self._sources, _, _ = import_sources(json.dumps(self.store.get('sources', [])))
+        migrated_sources = False
+        if not self.store.get('sources_cleanup_v1'):
+            before = len(self._sources)
+            self._sources = [s for s in self._sources if s.url not in RETIRED_LEGACY_URLS]
+            pruned = len(self._sources) != before
+            if pruned:
+                preset_path = HERE / 'sources.json'
+                if preset_path.is_file():
+                    try:
+                        added, _, _ = import_sources(preset_path.read_text(encoding='utf-8-sig'), self._sources)
+                        self._sources = added + self._sources
+                    except (OSError, ValueError):
+                        pass
+                migrated_sources = True
+            self.store['sources_cleanup_v1'] = True
         raw_known = self.store.get('known_web_sources')
         known_web = {url for url in raw_known if isinstance(url, str)} if isinstance(raw_known, list) else set()
         if not known_web and self.store.get('web_search_sources_added'):
@@ -307,6 +348,8 @@ class Library(QObject):
         )
         self.downloader.load_completed(dl_settings.get('completed'))
         self.window = None
+        if migrated_sources:
+            self.save()
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.setInterval(16)

@@ -48,28 +48,6 @@
       "sha256": "af3412bea430842d737bca9b7e9a327ad313921242516963fe4c2b8fb881f3ec"
     },
     {
-      "id": "superjav",
-      "name": "SuperJav",
-      "version": "1.0.0",
-      "category": "番号检索",
-      "scope": "code",
-      "kind": "json_plugin",
-      "description": "SuperJav 番号检索，支持多线路站内播放器解析。",
-      "url": "superjav.json",
-      "sha256": "52ebcd3778dcaee0b4d14182f935fbd44e22dfcb7bdc0e583f0731041b8d8652"
-    },
-    {
-      "id": "vlxx",
-      "name": "Vlxx",
-      "version": "1.0.0",
-      "category": "番号检索",
-      "scope": "code",
-      "kind": "json_plugin",
-      "description": "Vlxx 番号检索，支持站内 AJAX 线路解析。",
-      "url": "vlxx.json",
-      "sha256": "f12e31478663f386b8680577d62ef850fcf7280f0145301005b1f01d213ad9b5"
-    },
-    {
       "id": "eporner",
       "name": "Eporner",
       "version": "1.0.0",
@@ -101,17 +79,6 @@
       "description": "Hanime (hanime1.me) 里番动漫库，直接提取 1080p / 720p / 480p MP4 直链。",
       "url": "hanime.json",
       "sha256": "1c42de770db8fae42cb3340f1ff70adda9626d08452fbe21addcb32188aab96a"
-    },
-    {
-      "id": "hentaicity",
-      "name": "HentaiCity",
-      "version": "1.0.0",
-      "category": "里番动漫",
-      "scope": "both",
-      "kind": "json_plugin",
-      "description": "HentaiCity 里番动漫库，自动提取主播放器 HLS 高清清单。",
-      "url": "hentaicity.json",
-      "sha256": "e1701f78bdb608bda6fdc60e4c24fbc8e0503fb2513eb7c8432a22098da545c1"
     },
     {
       "id": "donghuastream",

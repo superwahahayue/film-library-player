@@ -10,6 +10,36 @@ import org.json.JSONObject
 class AppStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("muvio_store_v1", Context.MODE_PRIVATE)
 
+    private val retiredUrls = setOf(
+        "https://supjav.com/",
+        "https://vlxx.sex/",
+        "https://www.hentaicity.com/",
+        "http://vod-demo.onrender.com/pubdovod.php",
+        "http://39kan.com/api.php/provide/vod",
+        "http://vipmv.cc/api.php/provide/vod",
+        "http://tangrenjie.tv/api.php/provide/vod",
+        "http://tangrenjie.tv/api.php/provide/vod/at/xm",
+        "http://api.kuapi.cc/api.php/provide/vod",
+        "http://kudian10.com/api.php/provide/vod",
+        "http://collect.wolongzyw.com/api.php/provide/vod",
+        "http://api.ykapi.net/api.php/provide/vod",
+        "http://apittzy.com/api.php/provide/vod",
+        "http://sdzyapi.com/api.php/provide/vod/from/sdm3u8",
+        "http://sdzyapi.com/api.php/provide/vod",
+        "http://aosikazy.com/api.php/provide/vod",
+        "http://api.apilyzy.com/api.php/provide/vod",
+        "http://m3u8.bdxzyapi.com/api.php/provide/vod",
+        "http://m3u8.apiyhzy.com/api.php/provide/vod",
+        "http://feisuzy.com/api.php/provide/vod",
+        "http://api.apibdzy.com/api.php/provide/vod",
+        "http://www.zzrhgg.com/api.php/provide/vod",
+        "http://prinevillesda.org/api.php/provide/vod",
+        "http://hongniuzy2.com/api.php/provide/vod/from/hnm3u8",
+        "http://cj.lziapi.com/api.php/provide/vod/from/lzm3u8",
+        "http://jyzyapi.com/provide/vod/from/jinyingm3u8",
+        "http://api.guangsuapi.com/api.php/provide/vod/from/gsm3u8",
+    )
+
     fun loadSources(defaults: List<SourceItem>): List<SourceItem> {
         val raw = prefs.getString("sources", null)
         val saved = raw?.takeIf { it.isNotBlank() }?.let { value -> runCatching {
@@ -36,19 +66,26 @@ class AppStore(private val context: Context) {
             }
             list
         }.getOrNull() }
-        val sources = saved ?: defaults
-        if (prefs.getBoolean("default_catalog_seeded", false)) return sources
+        var sources = saved ?: defaults
+        val needsSeed = !prefs.getBoolean("default_catalog_seeded", false)
+        val needsCleanup = !prefs.getBoolean("sources_cleanup_v1", false)
+        if (!needsSeed && !needsCleanup) return sources
+        if (needsCleanup) {
+            sources = sources.filterNot { CatalogEngine.httpUrl(it.url) in retiredUrls }
+        }
         val catalog = runCatching {
             context.assets.open("sources.json").bufferedReader(Charsets.UTF_8).use {
                 CatalogEngine.parseSourceList(it.readText())
             }
         }.getOrDefault(emptyList())
-        if (catalog.isEmpty()) return sources
         val known = sources.mapTo(mutableSetOf()) { CatalogEngine.httpUrl(it.url) }
-        return (sources + catalog.filter { known.add(it.url) }).also {
-            saveSources(it)
-            prefs.edit().putBoolean("default_catalog_seeded", true).apply()
-        }
+        val merged = sources + catalog.filter { known.add(it.url) }
+        saveSources(merged)
+        prefs.edit()
+            .putBoolean("default_catalog_seeded", true)
+            .putBoolean("sources_cleanup_v1", true)
+            .apply()
+        return merged
     }
 
     fun saveSources(sources: List<SourceItem>) {

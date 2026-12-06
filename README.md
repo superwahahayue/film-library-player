@@ -56,14 +56,14 @@
 
 ## 官方插件与内置网页片源
 
-官方插件仓库 [plugins/repo.json](plugins/repo.json) 目前共收录 **14 个** 实测可站内解析播放的纯 Python 网页适配器（其中前 10 个已内置并在首次运行或升级后自动加入「片源管理」，4 个动漫脚本插件可在「插件仓库」一键热安装）：
+官方插件仓库 [plugins/repo.json](plugins/repo.json) 目前共收录 **11 个** 实测可站内解析播放的纯 Python 网页适配器（其中前 7 个已内置并在首次运行或升级后自动加入「片源管理」，4 个动漫脚本插件可在「插件仓库」一键热安装）：
 
-- **番号检索（6 个，CXXX 适配）**：JAVHd、JavGuru、Javtiful、MissAV、SuperJav、Vlxx（「自动」识别到番号或切换「番号」模式时优先查询）。
+- **番号检索（4 个，CXXX 适配）**：JAVHd、JavGuru、Javtiful、MissAV（「自动」识别到番号或切换「番号」模式时优先查询）。
 - **综合视频（2 个，CXXX 适配）**：Eporner（官方 JSON 搜索接口 + 最高 4K/1080p MP4 多清晰度直链）、Xvideos（HLS 高清 + MP4 直链），同时支持关键词与番号搜索。
-- **里番动漫（2 个，CXXX 适配）**：Hanime（`hanime1.me` 多清晰度 MP4 直链）、HentaiCity（HLS 高清直链），同时支持关键词与番号搜索。
+- **里番动漫（1 个，CXXX 适配）**：Hanime（`hanime1.me` 多清晰度 MP4 直链），同时支持关键词与番号搜索。
 - **中字番剧（1 个，KazumiRules 适配，脚本插件）**：七色番（`7sefun`，支持中文搜索、封面海报与 1080p 直链 MP4 播放）。
 - **国漫动画（3 个，Phisher Repo 适配，脚本插件）**：Donghuastream、Animekhor、Animexin（支持关键词搜索，自动解析 OK.ru 1080p / 720p 直链并已通过 PyAV 实际解码验证）。
-- **中文影视 MacCMS 预置源（9 个，实测 1080p/720p 可播）**：见 [sources.json](sources.json)（红牛、魔都、360、如意、金鹰、虎牙、爱坤、无尽、淘片），在「片源管理」点「载入预置清单」或导入 `https://raw.githubusercontent.com/superwahahayue/film-library-player/main/sources.json` 即可使用。
+- **中文影视 MacCMS 预置源（11 个，实测可搜可播）**：见 [sources.json](sources.json)（量子、红牛、魔都、360、如意、金鹰、虎牙、光速、爱坤、无尽、淘片），在「片源管理」点「载入预置清单」或导入 `https://raw.githubusercontent.com/superwahahayue/film-library-player/main/sources.json` 即可使用。
 
 - 选中结果后会自动解析站内播放线路；若站点拒绝访问或未返回直链，可点击详情栏「来源网页」在默认浏览器中打开原页面。
 - 网页搜索与解析规则见 [web_catalog.py](web_catalog.py)、[web_playback.py](web_playback.py) 及 `plugins/` 目录（参考 [CXXX](https://github.com/phisher98/CXXX) 与 [Phisher Repo](https://github.com/phisher98/cloudstream-extensions-phisher) 开源适配，无需导入 `.cs3` Android 扩展包）。
