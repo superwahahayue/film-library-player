@@ -28,7 +28,7 @@ ApplicationWindow {
 
     readonly property bool theater: visibility === Window.FullScreen
     property bool wasMaximized: false
-    property bool hudAwake: true
+    property bool hudAwake: false
     property point hudPointer: Qt.point(-1, -1)
     property int previousVolume: 75
     property string toastText: ""
@@ -40,7 +40,7 @@ ApplicationWindow {
         hudBadgeIcon = icon
         hudBadgeText = label
         hudBadgeTimer.restart()
-        wakeHud()
+        if (stageHover.hovered || window.theater) wakeHud()
     }
 
     function timeText(seconds) {
@@ -60,17 +60,33 @@ ApplicationWindow {
         if (theater) {
             if (wasMaximized) showMaximized()
             else showNormal()
+            syncHudForMedia()
         } else {
             wasMaximized = visibility === Window.Maximized
             showFullScreen()
+            wakeHud()
         }
-        wakeHud()
     }
 
     function wakeHud() {
         hudAwake = true
-        if (theater && library.media.state === "playing") hudTimer.restart()
+        if (library.media.state === "playing") hudTimer.restart()
         else hudTimer.stop()
+    }
+
+    function syncHudForMedia() {
+        if (library.media.state === "playing") {
+            if (stageHover.hovered || controlsHover.hovered || closeHover.hovered || progress.pressed || volumeSlider.pressed) {
+                hudAwake = true
+                hudTimer.restart()
+            } else {
+                hudTimer.stop()
+                hudAwake = false
+            }
+        } else {
+            hudTimer.stop()
+            hudAwake = true
+        }
     }
 
     function observePointer(position) {
@@ -91,7 +107,7 @@ ApplicationWindow {
         id: hudTimer
         interval: 2200
         onTriggered: {
-            if (progress.pressed || volumeSlider.pressed) restart()
+            if (progress.pressed || volumeSlider.pressed || controlsHover.hovered || closeHover.hovered) restart()
             else window.hudAwake = false
         }
     }
@@ -100,7 +116,7 @@ ApplicationWindow {
     Connections {
         target: library
         function onNotice(message) { window.toastText = message; toastTimer.restart() }
-        function onMediaChanged() { window.wakeHud() }
+        function onMediaChanged() { window.syncHudForMedia() }
     }
 
     Shortcut { sequence: "Ctrl+K"; enabled: !window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened; onActivated: searchField.forceActiveFocus() }
@@ -847,6 +863,11 @@ ApplicationWindow {
                         }
                     }
                     HoverHandler {
+                        id: stageHover
+                        onHoveredChanged: {
+                            if (hovered) window.wakeHud()
+                            else window.syncHudForMedia()
+                        }
                         onPointChanged: if (hovered) window.observePointer(point.position)
                     }
 
@@ -1199,11 +1220,18 @@ ApplicationWindow {
                         color: Theme.glass
                         border.color: Theme.line
                         opacity: ["playing", "paused", "ended"].includes(library.media.state)
-                                 && (!window.theater || window.hudAwake || library.media.state !== "playing") ? 1 : 0
+                                 && (window.hudAwake || library.media.state !== "playing") ? 1 : 0
                         visible: opacity > 0
                         enabled: opacity > .05
                         transform: Translate { y: 8 * (1 - controls.opacity) }
                         Behavior on opacity { NumberAnimation { duration: Theme.reveal; easing.type: Easing.OutCubic } }
+                        HoverHandler {
+                            id: controlsHover
+                            onHoveredChanged: {
+                                if (hovered) window.wakeHud()
+                                else window.syncHudForMedia()
+                            }
+                        }
                         ColumnLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 10
@@ -1225,9 +1253,12 @@ ApplicationWindow {
                                     else library.seek(value)
                                     window.wakeHud()
                                 }
-                                onPressedChanged: if (!pressed && requestedPosition >= 0) {
-                                    library.seek(requestedPosition)
-                                    requestedPosition = -1
+                                onPressedChanged: {
+                                    if (!pressed && requestedPosition >= 0) {
+                                        library.seek(requestedPosition)
+                                        requestedPosition = -1
+                                    }
+                                    if (!pressed) window.syncHudForMedia()
                                 }
                                 Binding { target: progress; property: "value"; value: library.position; when: !progress.pressed; restoreMode: Binding.RestoreNone }
                                 HoverHandler {
@@ -1294,7 +1325,8 @@ ApplicationWindow {
                                     id: volumeSlider
                                     Layout.preferredWidth: 74; from: 0; to: 100; value: library.volume
                                     Accessible.name: "音量"
-                                    onMoved: library.setVolume(Math.round(value))
+                                    onMoved: { library.setVolume(Math.round(value)); window.wakeHud() }
+                                    onPressedChanged: if (!pressed) window.syncHudForMedia()
                                 }
                                 MotionButton {
                                     objectName: "speedButton"
@@ -1346,10 +1378,17 @@ ApplicationWindow {
                         iconName: "close"
                         text: library.media.state === "idle" ? "关闭详情" : "关闭视频"
                         hint: library.media.state === "idle" ? "清空当前影片详情" : "停止播放并清空画面"
-                        enabled: stage.hasContent && (!window.theater || window.hudAwake || library.media.state !== "playing")
+                        enabled: stage.hasContent && (window.hudAwake || library.media.state !== "playing")
                         opacity: enabled ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: Theme.quick } }
+                        HoverHandler {
+                            id: closeHover
+                            onHoveredChanged: {
+                                if (hovered) window.wakeHud()
+                                else window.syncHudForMedia()
+                            }
+                        }
                         onClicked: {
                             library.closeVideo()
                             if (window.theater) window.toggleTheater()
