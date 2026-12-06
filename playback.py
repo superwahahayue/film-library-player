@@ -7,7 +7,7 @@ from pathlib import Path
 from queue import Empty, Full, Queue, SimpleQueue
 from threading import Event, Thread
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import getproxies, proxy_bypass
 
 from hls_relay import HlsRelay, is_surrit
@@ -39,23 +39,38 @@ class MediaHandle:
                 self._relay = None
 
 
+def _safe_media_url(address):
+    if address.isascii():
+        return address
+    parts = urlsplit(address)
+    return urlunsplit((
+        parts.scheme,
+        parts.netloc,
+        quote(parts.path, safe="/%:@!$&'()*+,;=-._~"),
+        quote(parts.query, safe="=%&/:@!$'()*+,;-._~?"),
+        parts.fragment,
+    ))
+
+
 def open_media(address, local, referer=''):
     relay = None
     protocols = 'file,crypto,data' if local else 'http,https,httpproxy,tcp,tls,crypto'
-    address = str(Path(address).resolve()) if local else address
+    address = str(Path(address).resolve()) if local else _safe_media_url(address)
     options = {'protocol_whitelist': protocols}
-    if referer and is_surrit(address) and urlsplit(address).path.lower().endswith('.m3u8'):
+    if not local and referer and is_surrit(address) and urlsplit(address).path.lower().endswith('.m3u8'):
         relay = HlsRelay(referer)
         address = relay.link(address)
         options.update(allowed_extensions='ALL', extension_picky='0', http_proxy='')
-    elif referer:
-        page = urlsplit(referer)
-        options.update(user_agent=USER_AGENT, referer=referer,
-                       headers=f'Origin: {page.scheme}://{page.netloc}\r\n')
+    elif not local:
+        options['user_agent'] = USER_AGENT
+        if referer:
+            page = urlsplit(referer)
+            options.update(referer=referer, headers=f'Origin: {page.scheme}://{page.netloc}\r\n')
         media_url = urlsplit(address)
-        proxy = getproxies().get(media_url.scheme)
-        if proxy and not proxy_bypass(media_url.netloc):
-            options['http_proxy'] = proxy
+        if media_url.hostname not in ('127.0.0.1', 'localhost', '::1'):
+            proxy = getproxies().get(media_url.scheme)
+            if proxy and not proxy_bypass(media_url.netloc):
+                options['http_proxy'] = proxy
     try:
         container = av.open(address, timeout=(15.0, 8.0), options=options)
     except Exception:

@@ -38,6 +38,8 @@ class AppStore(private val context: Context) {
         "http://cj.lziapi.com/api.php/provide/vod/from/lzm3u8",
         "http://jyzyapi.com/provide/vod/from/jinyingm3u8",
         "http://api.guangsuapi.com/api.php/provide/vod/from/gsm3u8",
+        "https://api.guangsuapi.com/api.php/provide/vod/from/gsm3u8",
+        "http://slapibf.com/api.php/provide/vod",
     )
 
     fun loadSources(defaults: List<SourceItem>): List<SourceItem> {
@@ -68,7 +70,7 @@ class AppStore(private val context: Context) {
         }.getOrNull() }
         var sources = saved ?: defaults
         val needsSeed = !prefs.getBoolean("default_catalog_seeded", false)
-        val needsCleanup = !prefs.getBoolean("sources_cleanup_v1", false)
+        val needsCleanup = !prefs.getBoolean("sources_cleanup_v2", false)
         if (!needsSeed && !needsCleanup) return sources
         if (needsCleanup) {
             sources = sources.filterNot { CatalogEngine.httpUrl(it.url) in retiredUrls }
@@ -84,6 +86,7 @@ class AppStore(private val context: Context) {
         prefs.edit()
             .putBoolean("default_catalog_seeded", true)
             .putBoolean("sources_cleanup_v1", true)
+            .putBoolean("sources_cleanup_v2", true)
             .apply()
         return merged
     }
