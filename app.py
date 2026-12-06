@@ -236,12 +236,12 @@ class Library(QObject):
         self.plugin_manager.load_installed()
         self._sources, _, _ = import_sources(json.dumps(self.store.get('sources', [])))
         migrated_sources = False
-        if not self.store.get('sources_cleanup_v2'):
+        if not self.store.get('sources_preset_v3'):
             before = len(self._sources)
             self._sources = [s for s in self._sources if s.url not in RETIRED_LEGACY_URLS]
             pruned = len(self._sources) != before
             preset_path = HERE / 'sources.json'
-            if preset_path.is_file() and (pruned or any(s.kind == 'maccms' for s in self._sources) or not self._sources):
+            if preset_path.is_file():
                 try:
                     added, _, _ = import_sources(preset_path.read_text(encoding='utf-8-sig'), self._sources)
                     if added:
@@ -253,6 +253,7 @@ class Library(QObject):
                 migrated_sources = True
             self.store['sources_cleanup_v1'] = True
             self.store['sources_cleanup_v2'] = True
+            self.store['sources_preset_v3'] = True
         raw_known = self.store.get('known_web_sources')
         known_web = {url for url in raw_known if isinstance(url, str)} if isinstance(raw_known, list) else set()
         if not known_web and self.store.get('web_search_sources_added'):
