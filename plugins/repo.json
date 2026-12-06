@@ -94,13 +94,13 @@
     {
       "id": "hanime",
       "name": "Hanime",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "category": "里番动漫",
       "scope": "both",
       "kind": "json_plugin",
       "description": "Hanime (hanime1.me) 里番动漫库，直接提取 1080p / 720p / 480p MP4 直链。",
       "url": "hanime.json",
-      "sha256": "c7328c3b372bbfa42478de7b05cdac4c6fcc5619530212dc57c613effbfcbb2c"
+      "sha256": "1c42de770db8fae42cb3340f1ff70adda9626d08452fbe21addcb32188aab96a"
     },
     {
       "id": "hentaicity",

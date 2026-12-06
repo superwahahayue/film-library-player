@@ -29,6 +29,7 @@ class SearchSite:
     resolver: str = ''
     title_attr: str = ''
     regex_streams: tuple = ()
+    trust_search: bool = False
 
     @classmethod
     def from_dict(cls, data, *, plugin_id=''):
@@ -74,6 +75,7 @@ class SearchSite:
             resolver=str(data.get('resolver') or '').strip(),
             title_attr=str(data.get('title_attr') or '').strip(),
             regex_streams=regex_streams,
+            trust_search=bool(data.get('trust_search', False)),
         )
 
     def endpoint(self, query, page):
@@ -128,7 +130,9 @@ class SearchSite:
         if document.select_one('#challenge-form, #cf-challenge-running'):
             raise ValueError('站点要求完成浏览器验证。')
         for card in document.select(self.cards):
-            link = card.select_one(self.link)
+            link = card.select_one(self.link) if self.link else None
+            if not link and card.name == 'a' and card.has_attr('href'):
+                link = card
             if not link:
                 continue
             label = card.select_one(self.title) if self.title else None
@@ -139,7 +143,7 @@ class SearchSite:
                 or attr_title
                 or (link.get('title') if self.name == 'Xvideos' else '')
                 or (label.get_text(' ', strip=True) if label else '')
-                or link.get('title') or link.get_text(' ', strip=True)
+                or card.get('title') or link.get('title') or link.get_text(' ', strip=True)
             ).removeprefix('Thumbnail for ').strip()
             poster = ''
             if image:
@@ -190,9 +194,10 @@ SITES = (
                pages=2, zero_based=True, scope='both', category='综合视频',
                plugin_id='xvideos', resolver='Xvideos', title_attr='title'),
     SearchSite('Hanime', 'https://hanime1.me', '/search?query={query}&page={page}',
-               '.video-item-container', 'a[href*="/watch?v="]', '.title',
+               '.video-item-container, .home-rows-videos-wrapper > a[href*="/watch?v="]',
+               'a[href*="/watch?v="]', '.title, .home-rows-videos-title',
                pages=2, scope='both', category='里番动漫',
-               plugin_id='hanime', resolver='Hanime'),
+               plugin_id='hanime', resolver='Hanime', trust_search=True),
     SearchSite('HentaiCity', 'https://www.hentaicity.com', '/search/video/{query}{suffix}',
                '.outer-item', 'a.video-title[href]', 'a.video-title',
                pages=2, scope='both', category='里番动漫',

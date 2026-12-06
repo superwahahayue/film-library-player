@@ -16,6 +16,7 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
 import java.net.URI
 import java.net.URLEncoder
+import java.text.Normalizer
 import java.util.concurrent.TimeUnit
 
 object CatalogEngine {
@@ -48,7 +49,7 @@ object CatalogEngine {
         WebSiteRule("vlxx", "Vlxx", "https://vlxx.sex", "/search/{query}/", "#container .box .video-list", "a[href]", ".video-name", scope = "code", category = "番号检索", resolver = "Vlxx"),
         WebSiteRule("eporner", "Eporner", "https://www.eporner.com", "/api/v2/video/search/?query={query}&per_page=25&page={page}&format=json", jsonItems = "videos", scope = "both", category = "综合视频", resolver = "Eporner"),
         WebSiteRule("xvideos", "Xvideos", "https://www.xvideos.com", "/?k={query}&p={page}", "div.thumb-block", "p.title a[href]", "p.title a", zeroBased = true, scope = "both", category = "综合视频", resolver = "Xvideos", titleAttr = "title"),
-        WebSiteRule("hanime", "Hanime", "https://hanime1.me", "/search?query={query}&page={page}", ".video-item-container", "a[href*=\"/watch?v=\"]", ".title", scope = "both", category = "里番动漫", resolver = "Hanime"),
+        WebSiteRule("hanime", "Hanime", "https://hanime1.me", "/search?query={query}&page={page}", ".video-item-container, .home-rows-videos-wrapper > a[href*=\"/watch?v=\"]", "a[href*=\"/watch?v=\"]", ".title, .home-rows-videos-title", scope = "both", category = "里番动漫", resolver = "Hanime", trustSearch = true),
         WebSiteRule("hentaicity", "HentaiCity", "https://www.hentaicity.com", "/search/video/{query}{suffix}", ".outer-item", "a.video-title[href]", "a.video-title", scope = "both", category = "里番动漫", resolver = "HentaiCity"),
         WebSiteRule("donghuastream", "Donghuastream", "https://donghuastream.org", "/?s={query}", "article.bs", "a[href]", ".tt, h2, h3", scope = "title", category = "国漫动画", resolver = "Animestream"),
         WebSiteRule("animekhor", "Animekhor", "https://animekhor.org", "/?s={query}", "article.bs", "a[href]", ".tt, h2, h3", scope = "title", category = "国漫动画", resolver = "Animestream"),
@@ -113,16 +114,62 @@ object CatalogEngine {
         return "${m.groupValues[3]}-${m.groupValues[4]}"
     }
 
-    fun titleKey(text: String): String =
-        text.lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), "")
+    private val siteSuffixRegex = Regex(
+        """\s*[-|–—]\s*(?:H[動动]漫/裏番/[線线]上看\s*[-|–—]\s*)?(?:Hanime1?\.me|Hanime|MissAV|JAVHd|JavGuru|Javtiful|SuperJav|Vlxx|Eporner|Xvideos|HentaiCity|七色番)\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val noiseTagRegex = Regex(
+        """[\[\【(（]\s*(?:中文字幕|中字[后後][补補]|中字|无修正|無修正|无修|無修|步兵|骑兵|騎兵|生肉|熟肉|未[删刪][减減]|完[结結]|全集|高清|蓝光|藍光|国语|國語|粤语|粵語|双语|雙語|uncensored|chinese|sub(?:bed)?|raw|hd|fhd|4k|1080p|720p|480p|ai)\s*[\]\】)）]""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val anyBracketRegex = Regex("""[\[\【][^\]\】]{1,24}[\]\】]""")
+    private val animeFormatRegex = Regex("""(?:^\s*(?:OVA|OAD)\b\s*|\s*\bTHE\s+ANIMATION\b\s*$)""", RegexOption.IGNORE_CASE)
+    private val querySplitRegex = Regex("""[\s·\-_/|:：,，、()（）\[\]【】《》「」『』～~!！?？]+""")
+
+    fun titleKey(text: String): String {
+        val nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC)
+        return ZhFold.fold(nfkc).lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), "")
+    }
+
+    fun cleanQuery(text: String): String {
+        var cur = text.trim()
+        while (true) {
+            val next = siteSuffixRegex.replace(cur, "").trim()
+            if (next == cur) break
+            cur = next
+        }
+        return cur.replace(Regex("""\s+"""), " ").trim()
+    }
+
+    fun coreTitle(text: String): String {
+        val cleaned = cleanQuery(text)
+        val stripped = animeFormatRegex.replace(noiseTagRegex.replace(cleaned, " "), " ")
+            .replace(Regex("""\s+"""), " ").trim()
+        return if (titleKey(stripped).isNotEmpty()) stripped else cleaned
+    }
+
+    fun searchQueries(query: String, code: String): List<String> {
+        if (code.isNotBlank()) return listOf(code)
+        val primary = cleanQuery(query)
+        if (primary.isEmpty()) return emptyList()
+        val out = mutableListOf(primary)
+        val core = coreTitle(primary)
+        if (core.isNotEmpty() && core != primary) out.add(core)
+        val noBrackets = animeFormatRegex.replace(anyBracketRegex.replace(primary, " "), " ")
+            .replace(Regex("""\s+"""), " ").trim()
+        if (noBrackets.isNotEmpty() && titleKey(noBrackets).length >= 2 && noBrackets !in out) {
+            out.add(noBrackets)
+        }
+        return out
+    }
 
     fun queryTokens(text: String): List<String> =
-        text.split(Regex("""[\s·\-_/|:：,，、]+"""))
+        text.split(querySplitRegex)
             .map { titleKey(it) }
             .filter { it.isNotEmpty() }
             .distinct()
 
-    /** Return relevance tier (0=best .. 3=multi-token match) or null if irrelevant. */
+    /** Return relevance tier (0=best .. 3=token/prefix match) or null if irrelevant. */
     fun matchRelevance(title: String, query: String, code: String = "", filmCode: String = "", pageUrl: String = ""): Int? {
         if (title.isBlank()) return null
         if (code.isNotBlank()) {
@@ -130,14 +177,19 @@ object CatalogEngine {
             if (code in extractCodes(title) || (pageUrl.isNotBlank() && code in extractCodes(pageUrl))) return 1
             return null
         }
-        val qKey = titleKey(query)
+        val cleanedQ = cleanQuery(query)
+        val qKey = titleKey(cleanedQ)
         val tKey = titleKey(title)
         if (qKey.isEmpty() || tKey.isEmpty()) return null
-        if (tKey == qKey) return 0
-        if (tKey.startsWith(qKey)) return 1
-        if (qKey in tKey) return 2
-        val tokens = queryTokens(query)
+        val cqKey = titleKey(coreTitle(cleanedQ))
+        val ctKey = titleKey(coreTitle(title))
+        if (tKey == qKey || (cqKey.isNotEmpty() && ctKey == cqKey)) return 0
+        if (tKey.startsWith(qKey) || (cqKey.isNotEmpty() && ctKey.startsWith(cqKey))) return 1
+        if (qKey in tKey || (cqKey.isNotEmpty() && cqKey in ctKey)) return 2
+        if (cqKey.isNotEmpty() && ctKey.length >= 4 && ctKey in cqKey) return 2
+        val tokens = queryTokens(coreTitle(cleanedQ))
         if (tokens.size > 1 && tokens.all { it in tKey }) return 3
+        if (cqKey.isNotEmpty() && ctKey.length >= 3 && cqKey.startsWith(ctKey) && ctKey.length * 2 >= cqKey.length) return 3
         return null
     }
 
@@ -178,19 +230,39 @@ object CatalogEngine {
     }
 
     fun searchSource(source: SourceItem, query: String, code: String): List<FilmItem> {
-        val raw = when (source.kind) {
-            "web" -> searchWeb(source, query, code)
-            "json" -> searchCustomJson(source, query)
-            else -> searchMacCms(source, query, code)
+        val cleaned = cleanQuery(query)
+        val rule = if (source.kind == "web") (dynamicWebRules[source.url] ?: builtInWebRules[source.url]) else null
+        val trustSearch = code.isBlank() && rule?.trustSearch == true
+        var lastErr: Throwable? = null
+        var succeeded = false
+        for (term in searchQueries(cleaned, code)) {
+            val attempt = runCatching {
+                when (source.kind) {
+                    "web" -> searchWeb(source, term, code)
+                    "json" -> searchCustomJson(source, term)
+                    else -> searchMacCms(source, term, code)
+                }
+            }
+            if (attempt.isFailure) {
+                lastErr = attempt.exceptionOrNull()
+                if (!succeeded) throw lastErr!!
+                continue
+            }
+            succeeded = true
+            val raw = attempt.getOrDefault(emptyList())
+            val ranked = raw.mapIndexedNotNull { idx, film ->
+                val tier = matchRelevance(film.title, cleaned, code = code, filmCode = film.code, pageUrl = film.pageUrl)
+                    ?: if (trustSearch && film.title.isNotBlank()) 4 else return@mapIndexedNotNull null
+                val normalized = if (code.isNotBlank()) film.copy(code = code) else film
+                val secondary = if (tier == 4) idx else titleKey(normalized.title).length
+                Triple(tier, secondary, normalized)
+            }.sortedWith(compareBy({ it.first }, { it.second }))
+                .map { it.third }
+                .take(40)
+            if (ranked.isNotEmpty()) return ranked
         }
-        return raw.mapNotNull { film ->
-            val tier = matchRelevance(film.title, query, code = code, filmCode = film.code, pageUrl = film.pageUrl)
-                ?: return@mapNotNull null
-            val normalized = if (code.isNotBlank()) film.copy(code = code) else film
-            Triple(tier, titleKey(normalized.title).length, normalized)
-        }.sortedWith(compareBy({ it.first }, { it.second }))
-            .map { it.third }
-            .take(40)
+        if (!succeeded && lastErr != null) throw lastErr
+        return emptyList()
     }
 
     private fun searchMacCms(source: SourceItem, query: String, code: String): List<FilmItem> {
@@ -458,7 +530,9 @@ object CatalogEngine {
         val seen = mutableSetOf<String>()
         return buildList {
             for (card in doc.select(rule.cards)) {
-                val link = card.selectFirst(rule.link) ?: continue
+                val link = (if (rule.link.isNotBlank()) card.selectFirst(rule.link) else null)
+                    ?: card.takeIf { it.tagName() == "a" && it.hasAttr("href") }
+                    ?: continue
                 val href = resolveUrl(endpoint, link.attr("href"))
                 if (href.isEmpty() || !seen.add(href)) continue
                 val img = link.selectFirst("img") ?: card.selectFirst("img")
@@ -468,6 +542,7 @@ object CatalogEngine {
                     if (rule.titleAttr.isNotBlank()) link.attr(rule.titleAttr) else "",
                     if (rule.name == "Xvideos") link.attr("title") else "",
                     label?.text().orEmpty(),
+                    card.attr("title"),
                     link.attr("title"),
                     link.text(),
                 ).firstOrNull { it.isNotBlank() }.orEmpty().removePrefix("Thumbnail for ").trim()
@@ -758,6 +833,7 @@ object CatalogEngine {
                 category = o.optString("category", entry.category),
                 resolver = o.optString("resolver"),
                 titleAttr = o.optString("title_attr"),
+                trustSearch = o.optBoolean("trust_search", false),
             )
             val key = "$origin/"
             dynamicWebRules[key] = rule

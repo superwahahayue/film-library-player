@@ -97,7 +97,7 @@ class PlaybackPage:
             data = urlencode(fields).encode()
             headers['X-Requested-With'] = 'XMLHttpRequest'
         try:
-            with self.opener.open(Request(url, data=data, headers=headers), timeout=6) as response:
+            with self.opener.open(Request(url, data=data, headers=headers), timeout=12) as response:
                 body = response.read(2_000_001)
                 if len(body) > 2_000_000:
                     raise ValueError('播放页面响应过大。')

@@ -109,7 +109,7 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runSearch() {
-        val raw = _state.value.query.trim()
+        val raw = CatalogEngine.cleanQuery(_state.value.query)
         if (raw.isEmpty()) {
             toast("请输入片名或番号")
             return
@@ -176,7 +176,7 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
                                                 CatalogEngine.matchRelevance(
                                                     g.primary.title, raw,
                                                     code = code, filmCode = g.primary.code, pageUrl = g.primary.pageUrl
-                                                ) ?: 9
+                                                ) ?: 4
                                             },
                                             { -it.providerCount },
                                             { CatalogEngine.titleKey(it.primary.title).length },

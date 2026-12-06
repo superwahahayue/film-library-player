@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 from web_catalog import LEGACY_WEB_ORIGINS, SITES
 from web_playback import USER_AGENT, resolve_media
+from zh_fold import fold_cjk
 
 
 @dataclass(frozen=True)
@@ -217,7 +218,7 @@ def fetch_body(endpoint, *, fresh=False, accept=None, user_agent=None, **params)
         headers['Cache-Control'] = 'no-cache'
     request = Request(url, headers=headers)
     try:
-        with build_opener().open(request, timeout=6) as response:
+        with build_opener().open(request, timeout=12) as response:
             body = response.read(2_000_001)
         if len(body) > 2_000_000:
             raise ValueError('接口响应超过 2 MB。')
@@ -269,10 +270,57 @@ def fetch_manifest(url):
 
 
 def title_key(value):
-    return re.sub(r'[^\w]+', '', unicodedata.normalize('NFKC', value).casefold())
+    return re.sub(r'[^\w]+', '', fold_cjk(unicodedata.normalize('NFKC', value or '')).casefold())
 
 
-QUERY_SPLIT = re.compile(r'[\s·\-_/|:：,，、]+')
+SITE_SUFFIX_RE = re.compile(
+    r'\s*[-|–—]\s*(?:H[動动]漫/裏番/[線线]上看\s*[-|–—]\s*)?'
+    r'(?:Hanime1?\.me|Hanime|MissAV|JAVHd|JavGuru|Javtiful|SuperJav|Vlxx|Eporner|Xvideos|HentaiCity|七色番)\s*$',
+    re.I,
+)
+NOISE_TAG_RE = re.compile(
+    r'[\[\【(（]\s*(?:中文字幕|中字[后後][补補]|中字|无修正|無修正|无修|無修|步兵|骑兵|騎兵|'
+    r'生肉|熟肉|未[删刪][减減]|完[结結]|全集|高清|蓝光|藍光|国语|國語|粤语|粵語|双语|雙語|'
+    r'uncensored|chinese|sub(?:bed)?|raw|hd|fhd|4k|1080p|720p|480p|ai)\s*[\]\】)）]',
+    re.I,
+)
+ANY_BRACKET_RE = re.compile(r'[\[\【][^\]\】]{1,24}[\]\】]')
+ANIME_FORMAT_RE = re.compile(r'(?:^\s*(?:OVA|OAD)\b\s*|\s*\bTHE\s+ANIMATION\b\s*$)', re.I)
+QUERY_SPLIT = re.compile(r'[\s·\-_/|:：,，、()（）\[\]【】《》「」『』～~!！?？]+')
+
+
+def clean_query(value):
+    text = (value or '').strip()
+    while True:
+        updated = SITE_SUFFIX_RE.sub('', text).strip()
+        if updated == text:
+            break
+        text = updated
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def core_title(value):
+    text = clean_query(value)
+    stripped = NOISE_TAG_RE.sub(' ', text)
+    stripped = ANIME_FORMAT_RE.sub(' ', stripped)
+    stripped = re.sub(r'\s+', ' ', stripped).strip()
+    return stripped if title_key(stripped) else text
+
+
+def search_queries(query, code):
+    if code:
+        return code_spellings(query, code)
+    primary = clean_query(query)
+    if not primary:
+        return ()
+    candidates = [primary]
+    core = core_title(primary)
+    if core and core != primary:
+        candidates.append(core)
+    no_brackets = re.sub(r'\s+', ' ', ANIME_FORMAT_RE.sub(' ', ANY_BRACKET_RE.sub(' ', primary))).strip()
+    if no_brackets and len(title_key(no_brackets)) >= 2 and no_brackets not in candidates:
+        candidates.append(no_brackets)
+    return tuple(candidates)
 
 
 def query_tokens(value):
@@ -280,7 +328,7 @@ def query_tokens(value):
 
 
 def match_relevance(title, query, *, code='', film_code=''):
-    """Return relevance tier (0=best .. 3=token match) or None if irrelevant."""
+    """Return relevance tier (0=best .. 3=token/prefix match) or None if irrelevant."""
     if not title:
         return None
     if code:
@@ -289,20 +337,27 @@ def match_relevance(title, query, *, code='', film_code=''):
         if not film_code and code in title_codes(title):
             return 1
         return None
-    q_key = title_key(query)
+    cleaned_q = clean_query(query)
+    q_key = title_key(cleaned_q)
     if not q_key:
         return None
     t_key = title_key(title)
     if not t_key:
         return None
-    if t_key == q_key:
+    cq_key = title_key(core_title(cleaned_q))
+    ct_key = title_key(core_title(title))
+    if t_key == q_key or (cq_key and ct_key == cq_key):
         return 0
-    if t_key.startswith(q_key):
+    if t_key.startswith(q_key) or (cq_key and ct_key.startswith(cq_key)):
         return 1
-    if q_key in t_key:
+    if q_key in t_key or (cq_key and cq_key in ct_key):
         return 2
-    tokens = query_tokens(query)
+    if cq_key and len(ct_key) >= 4 and ct_key in cq_key:
+        return 2
+    tokens = query_tokens(core_title(cleaned_q))
     if len(tokens) > 1 and all(tok in t_key for tok in tokens):
+        return 3
+    if cq_key and len(ct_key) >= 3 and cq_key.startswith(ct_key) and len(ct_key) * 2 >= len(cq_key):
         return 3
     return None
 
@@ -555,12 +610,15 @@ def probe_source(source):
 
 
 def search(source, query, *, code=None, stopped=None):
+    cleaned = clean_query(query)
     if code is None:
-        code = normalize_code(query)
+        code = normalize_code(cleaned)
     provider = PROVIDERS[source.kind]
+    site = WEB_SITES.get(source.url) if source.kind == 'web' else None
+    trust_search = bool(not code and site and site.trust_search)
     last_error = None
     succeeded = False
-    for spelling in code_spellings(query, code):
+    for spelling in search_queries(cleaned, code):
         for load in provider.search_pages(source, spelling):
             if stopped is not None and stopped.is_set():
                 return []
@@ -571,15 +629,20 @@ def search(source, query, *, code=None, stopped=None):
                 continue
             succeeded = True
             ranked = []
-            for film in films:
-                tier = match_relevance(film.title, query, code=code, film_code=film.code)
+            for idx, film in enumerate(films):
+                tier = match_relevance(film.title, cleaned, code=code, film_code=film.code)
                 if tier is None:
-                    continue
+                    if trust_search and film.title:
+                        tier = 4
+                    else:
+                        continue
                 matched = replace(film, code=code) if code else film
-                ranked.append((tier, len(title_key(matched.title)), matched))
+                # For server-matched alias results (tier 4), preserve server order; otherwise prefer shorter exact titles.
+                secondary = idx if tier == 4 else len(title_key(matched.title))
+                ranked.append((tier, secondary, idx, matched))
             if ranked:
-                ranked.sort(key=lambda item: (item[0], item[1]))
-                return [item[2] for item in ranked[:40]]
+                ranked.sort(key=lambda item: (item[0], item[1], item[2]))
+                return [item[3] for item in ranked[:40]]
         if not succeeded and last_error:
             raise last_error
     return []

@@ -210,6 +210,62 @@ class SearchRelevanceTests(unittest.TestCase):
             films = catalog.search(src, '鬼灭之刃', code='')
         self.assertEqual([f.title for f in films], ['鬼灭之刃', '鬼灭之刃 柱训练篇', '100个关于鬼灭之刃的冷知识'])
 
+    def test_traditional_simplified_noise_tags_and_hanime_copied_titles(self):
+        # Traditional Chinese query matches Simplified Chinese title
+        self.assertEqual(catalog.match_relevance('邻家的牺牲品 2', '鄰家的犧牲品 2'), 0)
+        self.assertEqual(
+            catalog.match_relevance('[中字后补] 个性认真的你与令人沉溺的身体', '[中字後補] 個性認真的你與令人沉溺的身體'),
+            0,
+        )
+        # Mismatched subtitle bracket tags still match exact core title
+        self.assertEqual(
+            catalog.match_relevance('[中字后补] 个性认真的你与令人沉溺的身体', '个性认真的你与令人沉溺的身体 [中文字幕]'),
+            0,
+        )
+        # Browser tab suffix from Hanime is stripped
+        self.assertEqual(
+            catalog.clean_query('OVA お隣の贄 ＃2 [中文字幕] - H動漫/裏番/線上看 - Hanime1.me'),
+            'OVA お隣の贄 ＃2 [中文字幕]',
+        )
+
+        hanime = next(src for src in catalog.WEB_SOURCES if src.name == 'Hanime')
+        # 1) Copied Japanese original watch-page title -> Hanime returns localized Chinese card
+        jp_html = (
+            b'<div class="video-item-container" title="\xe9\x82\xbb\xe5\xae\xb6\xe7\x9a\x84\xe7\x89\xba\xe7\x89\xb2\xe5\x93\x81 2">'
+            b'<a href="https://hanime1.me/watch?v=408325"><div class="title">\xe9\x82\xbb\xe5\xae\xb6\xe7\x9a\x84\xe7\x89\xba\xe7\x89\xb2\xe5\x93\x81 2</div></a>'
+            b'</div>'
+        )
+        with patch.object(catalog, 'fetch_body', return_value=jp_html):
+            films = catalog.search(hanime, 'OVA お隣の贄 ＃2 [中文字幕] - H動漫/裏番/線上看 - Hanime1.me', code='')
+        self.assertEqual([f.title for f in films], ['邻家的牺牲品 2'])
+
+        # 2) Copied title with mismatched [中文字幕] tag retries stripped core title when raw returns 0 items
+        calls = []
+        hit_html = (
+            b'<div class="video-item-container"><a href="https://hanime1.me/watch?v=409202">'
+            b'<div class="title">[\xe4\xb8\xad\xe5\xad\x97\xe5\x90\x8e\xe8\xa1\xa5] \xe4\xb8\xaa\xe6\x80\xa7\xe8\xae\xa4\xe7\x9c\x9f\xe7\x9a\x84\xe4\xbd\xa0\xe4\xb8\x8e\xe4\xbb\xa4\xe4\xba\xba\xe6\xb2\x89\xe6\xba\xba\xe7\x9a\x84\xe8\xba\xab\xe4\xbd\x93</div></a></div>'
+        )
+
+        def fake_hanime_fetch(endpoint, **kwargs):
+            calls.append(endpoint)
+            if '%E4%B8%AD%E6%96%87%E5%AD%97%E5%B9%95' in endpoint:
+                return b'<html><body></body></html>'
+            return hit_html
+
+        with patch.object(catalog, 'fetch_body', side_effect=fake_hanime_fetch):
+            films = catalog.search(hanime, '个性认真的你与令人沉溺的身体 [中文字幕]', code='')
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([f.title for f in films], ['[中字后补] 个性认真的你与令人沉溺的身体'])
+
+        # 3) Vertical poster card layout (.home-rows-videos-wrapper > a) is also parsed
+        vertical_html = (
+            '<div class="home-rows-videos-wrapper">'
+            '<a href="https://hanime1.me/watch?v=409202"><div class="home-rows-videos-title">邻家的牺牲品 1</div></a>'
+            '</div>'
+        )
+        site = catalog.WEB_SITES[hanime.url]
+        self.assertEqual(list(site.results(vertical_html)), [('邻家的牺牲品 1', 'https://hanime1.me/watch?v=409202')])
+
 
 if __name__ == '__main__':
     unittest.main()

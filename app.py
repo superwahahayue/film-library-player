@@ -19,7 +19,7 @@ from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from catalog import (
-    Film, LEGACY_WEB_ORIGINS, SCRIPT_PLUGINS, WEB_SITES, WEB_SOURCES, details, episode_identity,
+    Film, LEGACY_WEB_ORIGINS, SCRIPT_PLUGINS, WEB_SITES, WEB_SOURCES, clean_query, details, episode_identity,
     fetch_manifest, find_web_url_by_plugin_id, http_url, import_sources, is_direct_media,
     match_relevance, normalize_code, probe_source, search, title_key,
 )
@@ -128,7 +128,7 @@ class ResultsModel(QAbstractListModel):
         else:
             tier = match_relevance(film.title, getattr(self, 'raw_query', self.query),
                                    code=self.code, film_code=film.code)
-            rank = tier if tier is not None else 9
+            rank = tier if tier is not None else 4
             order = (rank, len(name), name, film.year)
             row = bisect_left(self.ordering, order)
             self.beginInsertRows(QModelIndex(), row, row)
@@ -815,7 +815,7 @@ class Library(QObject):
     @Slot(str, result=bool)
     @Slot(str, str, result=bool)
     def runSearch(self, query, mode='auto'):
-        query = query.strip()
+        query = clean_query(query)
         if not title_key(query):
             self.notice.emit('请输入片名或番号。')
             return False

@@ -67,6 +67,7 @@ data class WebSiteRule(
     val category: String = "番号检索",
     val resolver: String = "",
     val titleAttr: String = "",
+    val trustSearch: Boolean = false,
 )
 
 data class RepoPluginEntry(
