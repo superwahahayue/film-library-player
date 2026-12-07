@@ -101,6 +101,10 @@ data class DownloadRecord(
     val progress: Int = 0,
     val localUri: String = "",
     val downloadKey: String = "",
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val totalEstimated: Boolean = false,
 ) {
     val recordKey: String get() = downloadKey.ifBlank { "legacy:$id" }
     val canPlay: Boolean get() = status == "已完成" && (downloadKey.isNotBlank() || localUri.isNotBlank())

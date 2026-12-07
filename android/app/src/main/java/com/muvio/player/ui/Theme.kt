@@ -20,7 +20,9 @@ object MuvioColors {
     val AccentInk = Color(0xFF26170C)
     val Coral = Color(0xFFE87D4B)
     val Ok = Color(0xFF8FD4A4)
+    val OkSoft = Color(0x228FD4A4)
     val Danger = Color(0xFFFF9B8E)
+    val DangerSoft = Color(0x22FF9B8E)
 }
 
 private val MuvioDarkScheme = darkColorScheme(

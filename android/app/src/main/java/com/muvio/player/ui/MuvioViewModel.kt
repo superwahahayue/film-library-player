@@ -1,6 +1,7 @@
 package com.muvio.player.ui
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.muvio.player.data.AppStore
@@ -68,6 +69,14 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
 
     private var searchJob: Job? = null
     private var detailJob: Job? = null
+
+    private data class SpeedSample(
+        val bytes: Long,
+        val timeMs: Long,
+        val speedBytesPerSec: Long,
+    )
+
+    private val speedSamples = mutableMapOf<String, SpeedSample>()
 
     fun setQuery(q: String) {
         _state.update { it.copy(query = q) }
@@ -439,7 +448,76 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
             store.saveDownloads(refreshed)
         }
         val records = runCatching { offline.records() }.getOrElse { return }
-        _state.update { it.copy(downloads = records + refreshed) }
+        val nowMs = SystemClock.elapsedRealtime()
+        val combined = records + refreshed
+        val activeKeys = HashSet<String>(combined.size)
+        val withSpeed = combined.map { rec ->
+            val key = rec.recordKey
+            activeKeys.add(key)
+            if (rec.status != "下载中") {
+                speedSamples.remove(key)
+                rec.copy(speedBytesPerSec = 0L)
+            } else {
+                val prev = speedSamples[key]
+                val speed = when {
+                    prev == null -> {
+                        speedSamples[key] = SpeedSample(rec.downloadedBytes, nowMs, 0L)
+                        0L
+                    }
+                    rec.downloadedBytes < prev.bytes -> {
+                        speedSamples[key] = SpeedSample(rec.downloadedBytes, nowMs, 0L)
+                        0L
+                    }
+                    else -> {
+                        val dt = nowMs - prev.timeMs
+                        val delta = rec.downloadedBytes - prev.bytes
+                        when {
+                            dt < 300L -> prev.speedBytesPerSec
+                            delta > 0L -> {
+                                val instant = (delta * 1000L) / dt
+                                val smoothed = if (prev.speedBytesPerSec > 0L) {
+                                    (prev.speedBytesPerSec * 3L + instant * 7L) / 10L
+                                } else {
+                                    instant
+                                }
+                                speedSamples[key] = SpeedSample(rec.downloadedBytes, nowMs, smoothed)
+                                smoothed
+                            }
+                            dt >= 3000L -> {
+                                speedSamples[key] = SpeedSample(rec.downloadedBytes, nowMs, 0L)
+                                0L
+                            }
+                            else -> prev.speedBytesPerSec
+                        }
+                    }
+                }
+                rec.copy(speedBytesPerSec = speed)
+            }
+        }
+        speedSamples.keys.retainAll(activeKeys)
+        _state.update { it.copy(downloads = withSpeed) }
+    }
+
+    fun clearFinishedDownloads() {
+        val removable = _state.value.downloads.filter {
+            it.status !in setOf("下载中", "排队中", "已暂停", "等待网络")
+        }
+        if (removable.isEmpty()) return
+        removable.forEach { rec ->
+            if (rec.downloadKey.isNotBlank()) {
+                runCatching { offline.remove(rec.downloadKey) }
+            } else {
+                downloader.cancel(rec.id)
+            }
+        }
+        val removedKeys = removable.map { it.recordKey }.toSet()
+        legacyDownloads = legacyDownloads.filterNot { it.recordKey in removedKeys }
+        store.saveDownloads(legacyDownloads)
+        removedKeys.forEach { speedSamples.remove(it) }
+        _state.update { state ->
+            state.copy(downloads = state.downloads.filterNot { it.recordKey in removedKeys })
+        }
+        toast("已清理 ${removable.size} 条记录")
     }
 
     fun pauseDownload(rec: DownloadRecord) {
@@ -472,6 +550,7 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeDownload(rec: DownloadRecord) {
+        speedSamples.remove(rec.recordKey)
         if (rec.downloadKey.isNotBlank()) {
             runCatching { offline.remove(rec.downloadKey) }
                 .onFailure { toast("无法移除下载：" + it.message) }

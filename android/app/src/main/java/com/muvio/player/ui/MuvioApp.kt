@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -82,12 +84,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.muvio.player.model.DownloadRecord
 import com.muvio.player.model.FilmGroup
 import com.muvio.player.model.SearchMode
 import kotlinx.coroutines.delay
@@ -810,65 +815,368 @@ private fun DownloadsTab(state: MuvioUiState, vm: MuvioViewModel) {
             delay(1000)
         }
     }
+    val activeCount = state.downloads.count { it.status == "下载中" || it.status == "排队中" }
+    val doneCount = state.downloads.count { it.status == "已完成" }
+    val totalSpeed = state.downloads
+        .filter { it.status == "下载中" }
+        .sumOf { it.speedBytesPerSec }
+    val hasClearable = state.downloads.any {
+        it.status !in setOf("下载中", "排队中", "已暂停", "等待网络")
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("下载管理（支持离线播放）", color = MuvioColors.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "下载管理",
+                        color = MuvioColors.Text,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (totalSpeed > 0L) {
+                        Surface(
+                            color = MuvioColors.AccentSoft,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = "↓ ${formatBytes(totalSpeed)}/s",
+                                color = MuvioColors.Accent,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = if (state.downloads.isEmpty()) {
+                        "支持离线缓存与直接播放"
+                    } else {
+                        "进行中 $activeCount · 已完成 $doneCount · 共 ${state.downloads.size} 条"
+                    },
+                    color = MuvioColors.Subdued,
+                    fontSize = 12.sp,
+                )
+            }
+            if (hasClearable) {
+                TextButton(
+                    onClick = { vm.clearFinishedDownloads() },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text("清空已完成", color = MuvioColors.Muted, fontSize = 12.sp)
+                }
+            }
             IconButton(onClick = { vm.refreshDownloads() }) {
                 Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = MuvioColors.Accent)
             }
         }
         if (state.downloads.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("暂无下载任务，在影片详情或播放器顶栏点下载即可保存", color = MuvioColors.Subdued, fontSize = 13.sp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 28.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(MuvioColors.AccentSoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.Download,
+                            contentDescription = null,
+                            tint = MuvioColors.Accent,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Text(
+                        "暂无下载任务",
+                        color = MuvioColors.Text,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        "在影片详情选集下载，或在播放器顶栏点下载即可离线保存",
+                        color = MuvioColors.Subdued,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
+            ) {
                 items(state.downloads, key = { it.recordKey }) { rec ->
-                    Surface(color = MuvioColors.Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(rec.title, color = MuvioColors.Text, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(rec.status, color = if (rec.status == "已完成") MuvioColors.Ok else MuvioColors.Accent, fontSize = 12.sp)
-                            }
-                            LinearProgressIndicator(
-                                progress = { rec.progress / 100f },
-                                color = if (rec.status == "已完成") MuvioColors.Ok else MuvioColors.Accent,
-                                trackColor = MuvioColors.Elevated,
-                                modifier = Modifier.fillMaxWidth().height(3.dp),
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (rec.canPlay) {
-                                    TextButton(onClick = { vm.playDownload(rec) }) {
-                                        Text("播放", color = MuvioColors.Accent)
-                                    }
-                                }
-                                if (rec.downloadKey.isNotBlank() && rec.status in setOf("下载中", "排队中")) {
-                                    TextButton(onClick = { vm.pauseDownload(rec) }) { Text("暂停") }
-                                }
-                                if (rec.status in setOf("已暂停", "失败", "需重新下载", "文件不可用") ||
-                                    (rec.downloadKey.isBlank() && rec.status == "等待网络")) {
-                                    TextButton(onClick = { vm.resumeDownload(rec) }) {
-                                        Text(when {
-                                            rec.downloadKey.isBlank() -> "重新下载"
-                                            rec.status == "失败" -> "重试"
-                                            else -> "继续"
-                                        })
-                                    }
-                                }
-                                TextButton(onClick = { vm.removeDownload(rec) }) {
-                                    Text("移除", color = MuvioColors.Subdued)
-                                }
-                            }
-                        }
-                    }
+                    DownloadItemCard(rec = rec, vm = vm)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadItemCard(rec: DownloadRecord, vm: MuvioViewModel) {
+    val isDone = rec.status == "已完成"
+    val isDownloading = rec.status == "下载中"
+    val isError = rec.status in setOf("失败", "文件不可用", "需重新下载")
+    val cardShape = RoundedCornerShape(14.dp)
+    val borderColor = when {
+        isError -> MuvioColors.Danger.copy(alpha = 0.35f)
+        isDownloading -> MuvioColors.Accent.copy(alpha = 0.30f)
+        isDone -> MuvioColors.Ok.copy(alpha = 0.22f)
+        else -> MuvioColors.Line
+    }
+    val badgeBg = when {
+        isDone -> MuvioColors.OkSoft
+        isError -> MuvioColors.DangerSoft
+        isDownloading -> MuvioColors.AccentSoft
+        else -> MuvioColors.Elevated
+    }
+    val badgeFg = when {
+        isDone -> MuvioColors.Ok
+        isError -> MuvioColors.Danger
+        isDownloading -> MuvioColors.Accent
+        else -> MuvioColors.Muted
+    }
+    val badgeLabel = when {
+        isDownloading && rec.progress >= 0 -> "下载中 ${rec.progress}%"
+        else -> rec.status
+    }
+    val barColor = when {
+        isDone -> MuvioColors.Ok
+        isError -> MuvioColors.Danger
+        else -> MuvioColors.Accent
+    }
+    val barShape = RoundedCornerShape(999.dp)
+
+    Surface(
+        color = MuvioColors.Panel,
+        shape = cardShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, borderColor, cardShape),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = rec.title,
+                    color = MuvioColors.Text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 19.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    color = badgeBg,
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        color = badgeFg,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            if (isDownloading && rec.progress < 0) {
+                LinearProgressIndicator(
+                    color = MuvioColors.Accent,
+                    trackColor = MuvioColors.Elevated,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(barShape),
+                )
+            } else {
+                val fraction = if (isDone) 1f else (rec.progress.coerceIn(0, 100) / 100f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(barShape)
+                        .background(MuvioColors.Elevated),
+                ) {
+                    if (fraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(fraction)
+                                .clip(barShape)
+                                .background(barColor),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = formatDownloadSize(rec),
+                    color = if (isError) MuvioColors.Danger else MuvioColors.Muted,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isDownloading) {
+                    val speedLabel = when {
+                        rec.speedBytesPerSec > 0L -> "${formatBytes(rec.speedBytesPerSec)}/s"
+                        rec.downloadedBytes > 0L -> "缓冲中…"
+                        else -> ""
+                    }
+                    if (speedLabel.isNotEmpty()) {
+                        Text(
+                            text = speedLabel,
+                            color = if (rec.speedBytesPerSec > 0L) MuvioColors.Accent else MuvioColors.Subdued,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (rec.speedBytesPerSec > 0L) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                } else if (!isDone && rec.progress in 1..99) {
+                    Text(
+                        text = "${rec.progress}%",
+                        color = MuvioColors.Subdued,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (rec.canPlay) {
+                    Button(
+                        onClick = { vm.playDownload(rec) },
+                        shape = RoundedCornerShape(9.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MuvioColors.Accent,
+                            contentColor = MuvioColors.AccentInk,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text("播放", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (rec.downloadKey.isNotBlank() && rec.status in setOf("下载中", "排队中")) {
+                    OutlinedButton(
+                        onClick = { vm.pauseDownload(rec) },
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text("暂停", color = MuvioColors.Text, fontSize = 12.sp)
+                    }
+                }
+                if (rec.status in setOf("已暂停", "失败", "需重新下载", "文件不可用") ||
+                    (rec.downloadKey.isBlank() && rec.status == "等待网络")
+                ) {
+                    OutlinedButton(
+                        onClick = { vm.resumeDownload(rec) },
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(
+                            text = when {
+                                rec.downloadKey.isBlank() -> "重新下载"
+                                rec.status == "失败" -> "重试"
+                                else -> "继续"
+                            },
+                            color = MuvioColors.Accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = { vm.removeDownload(rec) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Text("移除", color = MuvioColors.Subdued, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun formatDownloadSize(rec: DownloadRecord): String {
+    if (rec.status == "已完成") {
+        val size = if (rec.totalBytes > 0L) rec.totalBytes else rec.downloadedBytes
+        return if (size > 0L) "已下载 ${formatBytes(size)}" else "已保存到离线缓存"
+    }
+    if (rec.totalBytes > 0L) {
+        val prefix = if (rec.totalEstimated) "约 " else ""
+        return "${formatBytes(rec.downloadedBytes)} / $prefix${formatBytes(rec.totalBytes)}"
+    }
+    if (rec.downloadedBytes > 0L) {
+        return "已下载 ${formatBytes(rec.downloadedBytes)}"
+    }
+    return when (rec.status) {
+        "排队中" -> "排队等待中…"
+        "已暂停" -> "任务已暂停"
+        "等待网络" -> "等待网络连接…"
+        "下载中" -> "正在连接视频流…"
+        "需重新下载" -> "旧版列表记录，需重新下载"
+        "文件不可用" -> "本地文件不可用"
+        else -> "下载失败，可点击重试"
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    val n = bytes.coerceAtLeast(0L)
+    return when {
+        n < 1024L -> "$n B"
+        n < 1024L * 1024L -> "%.1f KB".format(n / 1024.0)
+        n < 1024L * 1024L * 1024L -> "%.1f MB".format(n / (1024.0 * 1024.0))
+        else -> "%.2f GB".format(n / (1024.0 * 1024.0 * 1024.0))
     }
 }
 

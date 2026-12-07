@@ -112,15 +112,42 @@ class OfflineDownloads private constructor(private val context: Context) {
                         Download.STATE_REMOVING -> continue
                         else -> "排队中"
                     }
+                    val downloaded = item.bytesDownloaded.coerceAtLeast(0L)
+                    val knownTotal = item.contentLength.takeIf { it > 0L } ?: 0L
+                    val pctRaw = item.percentDownloaded
+                    val progress = when {
+                        item.state == Download.STATE_COMPLETED -> 100
+                        pctRaw >= 0f -> pctRaw.toInt().coerceIn(0, 100)
+                        knownTotal > 0L -> ((downloaded * 100L) / knownTotal).toInt().coerceIn(0, 100)
+                        else -> -1
+                    }
+                    val estimatedTotal = if (
+                        knownTotal == 0L &&
+                        item.state != Download.STATE_COMPLETED &&
+                        downloaded > 0L &&
+                        pctRaw >= 1f
+                    ) {
+                        ((downloaded.toDouble() / pctRaw.toDouble()) * 100.0).toLong().coerceAtLeast(downloaded)
+                    } else {
+                        0L
+                    }
+                    val totalBytes = when {
+                        knownTotal > 0L -> knownTotal
+                        item.state == Download.STATE_COMPLETED -> downloaded
+                        else -> estimatedTotal
+                    }
+                    val totalEstimated = knownTotal == 0L && item.state != Download.STATE_COMPLETED && estimatedTotal > 0L
                     add(DownloadRecord(
                         id = 0L,
                         title = metadata(item.request).optString("title", item.request.uri.toString()),
                         url = item.request.uri.toString(),
                         fileName = "",
                         status = status,
-                        progress = if (item.state == Download.STATE_COMPLETED) 100
-                                   else item.percentDownloaded.toInt().coerceIn(0, 100),
+                        progress = progress,
                         downloadKey = item.request.id,
+                        downloadedBytes = downloaded,
+                        totalBytes = totalBytes,
+                        totalEstimated = totalEstimated,
                     ))
                 }
             }.asReversed()

@@ -26,17 +26,36 @@ Popup {
         return "失败"
     }
 
-    function detailText(item) {
+    function sizeText(item) {
         if (item.status === "error") return item.error || "下载失败"
         if (item.status === "cancelled") return "任务已取消"
         if (item.status === "queued") return "等待空闲下载槽…"
-        if (item.status === "done") return formatBytes(item.downloaded) + (item.path ? " · " + item.path : "")
-        let parts = []
-        if (item.total > 0) parts.push(formatBytes(item.downloaded) + " / " + formatBytes(item.total))
-        else if (item.downloaded > 0) parts.push("已写入 " + formatBytes(item.downloaded))
-        else parts.push("正在连接视频流…")
-        if (item.speed > 0) parts.push(formatBytes(item.speed) + "/s")
-        return parts.join(" · ")
+        if (item.status === "done") {
+            const bytes = formatBytes(item.downloaded)
+            return item.path ? ("已下载 " + bytes + " · " + item.path) : ("已下载 " + bytes)
+        }
+        if (item.total > 0) return formatBytes(item.downloaded) + " / " + formatBytes(item.total)
+        if (item.downloaded > 0 && item.progress >= 0.02) {
+            return formatBytes(item.downloaded) + " / 约 " + formatBytes(item.downloaded / item.progress)
+        }
+        if (item.downloaded > 0) return "已下载 " + formatBytes(item.downloaded)
+        return "正在连接视频流…"
+    }
+
+    function speedText(item) {
+        if (item.status === "downloading" && item.speed > 0)
+            return formatBytes(item.speed) + "/s"
+        return ""
+    }
+
+    function totalSpeed() {
+        const items = library.downloads || []
+        let sum = 0
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].status === "downloading" && items[i].speed > 0)
+                sum += Number(items[i].speed) || 0
+        }
+        return sum
     }
 
     FolderDialog {
@@ -85,8 +104,26 @@ Popup {
                 Glyph { anchors.centerIn: parent; name: "download"; ink: Theme.accent }
             }
             ColumnLayout {
-                spacing: 1
-                Text { text: "下载管理"; color: Theme.text; font.family: Theme.family; font.pixelSize: 18; font.weight: Font.DemiBold }
+                spacing: 2
+                RowLayout {
+                    spacing: 8
+                    Text { text: "下载管理"; color: Theme.text; font.family: Theme.family; font.pixelSize: 18; font.weight: Font.DemiBold }
+                    Rectangle {
+                        readonly property real speed: popup.totalSpeed()
+                        visible: speed > 0
+                        Layout.preferredHeight: 20
+                        Layout.preferredWidth: totalSpeedLabel.implicitWidth + 14
+                        radius: 10
+                        color: Theme.accentSoft
+                        Text {
+                            id: totalSpeedLabel
+                            anchors.centerIn: parent
+                            text: "↓ " + popup.formatBytes(parent.speed) + "/s"
+                            color: Theme.accent
+                            font.family: Theme.monoFamily; font.pixelSize: 11; font.weight: Font.DemiBold
+                        }
+                    }
+                }
                 Text { text: "支持 HTTP 直链下载与 HLS (.m3u8) 无损封装为 MP4"; color: Theme.subdued; font.family: Theme.family; font.pixelSize: 11 }
             }
             Item { Layout.fillWidth: true }
@@ -189,33 +226,38 @@ Popup {
 
                 delegate: Rectangle {
                     required property var modelData
+                    readonly property string liveSpeed: popup.speedText(modelData)
                     width: downloadList.width - 10
-                    implicitHeight: itemCol.implicitHeight + 20
+                    implicitHeight: itemCol.implicitHeight + 24
                     radius: Theme.radiusMd
                     color: Theme.canvas
-                    border.color: modelData.status === "error" ? "#33ff9b8e" : Theme.line
+                    border.width: 1
+                    border.color: modelData.status === "error" ? "#38ff9b8e"
+                                  : modelData.status === "downloading" ? "#33ffbf86"
+                                  : modelData.status === "done" ? "#268fd4a4"
+                                  : Theme.line
 
                     ColumnLayout {
                         id: itemCol
                         anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 6
+                        anchors.margins: 12
+                        spacing: 8
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 10
                             Text {
                                 Layout.fillWidth: true
                                 text: modelData.title
-                                color: Theme.text; font.family: Theme.family; font.pixelSize: 13; font.weight: Font.Medium
+                                color: Theme.text; font.family: Theme.family; font.pixelSize: 14; font.weight: Font.Medium
                                 elide: Text.ElideRight; textFormat: Text.PlainText
                             }
                             Rectangle {
-                                Layout.preferredHeight: 20
-                                Layout.preferredWidth: badgeText.implicitWidth + 14
-                                radius: 10
+                                Layout.preferredHeight: 22
+                                Layout.preferredWidth: badgeText.implicitWidth + 16
+                                radius: 11
                                 color: modelData.status === "done" ? Theme.okSoft
-                                       : modelData.status === "error" ? "#1eff9b8e"
+                                       : modelData.status === "error" ? "#22ff9b8e"
                                        : modelData.status === "downloading" ? Theme.accentSoft
                                        : Theme.elevated
                                 Text {
@@ -233,13 +275,13 @@ Popup {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 4
-                            radius: 2
+                            Layout.preferredHeight: 5
+                            radius: 2.5
                             color: Theme.elevated
                             clip: true
                             Rectangle {
                                 height: parent.height
-                                radius: 2
+                                radius: 2.5
                                 width: modelData.status === "done" ? parent.width
                                        : modelData.status === "downloading" && modelData.progress < 0 ? parent.width * 0.35
                                        : parent.width * Math.max(0, Math.min(1, modelData.progress))
@@ -247,6 +289,10 @@ Popup {
                                 color: modelData.status === "done" ? Theme.ok
                                        : modelData.status === "error" ? Theme.danger
                                        : Theme.accent
+                                Behavior on width {
+                                    enabled: !(modelData.status === "downloading" && modelData.progress < 0)
+                                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                }
                                 property real pulsePos: 0
                                 SequentialAnimation on pulsePos {
                                     running: modelData.status === "downloading" && modelData.progress < 0
@@ -258,13 +304,30 @@ Popup {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 6
+                            spacing: 8
                             Text {
                                 Layout.fillWidth: true
-                                text: popup.detailText(modelData)
-                                color: modelData.status === "error" ? Theme.danger : Theme.subdued
-                                font.family: Theme.family; font.pixelSize: 11; elide: Text.ElideMiddle
+                                text: popup.sizeText(modelData)
+                                color: modelData.status === "error" ? Theme.danger
+                                       : modelData.status === "downloading" ? Theme.muted
+                                       : Theme.subdued
+                                font.family: (modelData.status === "downloading" || modelData.status === "done") ? Theme.monoFamily : Theme.family
+                                font.pixelSize: 12; elide: Text.ElideMiddle
                                 textFormat: Text.PlainText
+                            }
+                            Rectangle {
+                                visible: liveSpeed.length > 0
+                                Layout.preferredHeight: 20
+                                Layout.preferredWidth: speedLabel.implicitWidth + 12
+                                radius: 10
+                                color: Theme.accentSoft
+                                Text {
+                                    id: speedLabel
+                                    anchors.centerIn: parent
+                                    text: liveSpeed
+                                    color: Theme.accent
+                                    font.family: Theme.monoFamily; font.pixelSize: 11; font.weight: Font.DemiBold
+                                }
                             }
                             MotionButton {
                                 visible: modelData.status === "done"

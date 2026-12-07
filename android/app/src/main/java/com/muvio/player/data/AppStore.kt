@@ -171,6 +171,8 @@ class AppStore(private val context: Context) {
                             status = o.optString("status", "已完成"),
                             progress = o.optInt("progress", 0),
                             localUri = o.optString("localUri"),
+                            downloadedBytes = o.optLong("downloadedBytes", 0L),
+                            totalBytes = o.optLong("totalBytes", 0L),
                         )
                     )
                 }
@@ -190,6 +192,8 @@ class AppStore(private val context: Context) {
                     put("status", d.status)
                     put("progress", d.progress)
                     put("localUri", d.localUri)
+                    put("downloadedBytes", d.downloadedBytes)
+                    put("totalBytes", d.totalBytes)
                 }
             )
         }

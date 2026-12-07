@@ -22,7 +22,13 @@ class VideoDownloader(private val context: Context) {
                     val localUri = if (statusInt == DownloadManager.STATUS_SUCCESSFUL && !manifestOnly) {
                         manager.getUriForDownloadedFile(rec.id)?.toString().orEmpty()
                     } else ""
-                    val pct = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else rec.progress
+                    val safeDownloaded = downloaded.coerceAtLeast(0L)
+                    val safeTotal = total.coerceAtLeast(0L)
+                    val pct = when {
+                        safeTotal > 0L -> ((safeDownloaded * 100L) / safeTotal).toInt().coerceIn(0, 100)
+                        statusInt == DownloadManager.STATUS_RUNNING -> -1
+                        else -> rec.progress
+                    }
                     val label = when (statusInt) {
                         DownloadManager.STATUS_SUCCESSFUL -> if (manifestOnly) "需重新下载" else if (localUri.isEmpty()) "文件不可用" else "已完成"
                         DownloadManager.STATUS_FAILED -> "失败"
@@ -30,7 +36,14 @@ class VideoDownloader(private val context: Context) {
                         DownloadManager.STATUS_PENDING -> "排队中"
                         else -> "下载中"
                     }
-                    rec.copy(status = label, progress = if (label == "已完成") 100 else pct, localUri = localUri)
+                    rec.copy(
+                        status = label,
+                        progress = if (label == "已完成") 100 else pct,
+                        localUri = localUri,
+                        downloadedBytes = safeDownloaded,
+                        totalBytes = if (safeTotal > 0L) safeTotal else if (label == "已完成") safeDownloaded else 0L,
+                        totalEstimated = false,
+                    )
                 } ?: rec
             }.getOrDefault(rec)
         }
