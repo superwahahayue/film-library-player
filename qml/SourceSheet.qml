@@ -1,10 +1,25 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Popup {
     id: sheet
     objectName: "sourceSheet"
+    FileDialog {
+        id: exportBackupDialog
+        title: "导出幕影配置备份"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "json"
+        nameFilters: ["JSON 备份 (*.json)"]
+        onAccepted: library.exportConfig(selectedFile)
+    }
+    FileDialog {
+        id: importBackupDialog
+        title: "导入幕影配置备份"
+        nameFilters: ["JSON 备份 (*.json)", "所有文件 (*)"]
+        onAccepted: library.importConfig(selectedFile)
+    }
     property int activeTab: 0
     property string filterText: ""
     property string pluginFilterText: ""
@@ -122,6 +137,8 @@ Popup {
                     }
                 }
                 Item { Layout.fillWidth: true }
+                MotionButton { touch: 30; text: "导入备份"; appearance: "quiet"; hint: "导入片源、收藏与观看历史 JSON 备份"; onClicked: importBackupDialog.open() }
+                MotionButton { touch: 30; text: "导出备份"; appearance: "quiet"; hint: "导出片源、收藏与观看历史（可同步至安卓端）"; onClicked: exportBackupDialog.open() }
                 MotionButton { touch: 34; iconName: "close"; hint: "关闭片源管理"; appearance: "quiet"; onClicked: sheet.close() }
             }
 

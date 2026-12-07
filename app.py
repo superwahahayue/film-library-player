@@ -3,6 +3,7 @@
 from bisect import bisect_left
 from collections import deque
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ from queue import Empty, SimpleQueue
 import sys
 from tempfile import NamedTemporaryFile
 from threading import Event, Thread
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Property, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QImage
@@ -63,6 +65,44 @@ RETIRED_LEGACY_URLS = frozenset({
     'http://slapibf.com/api.php/provide/vod',
 })
 
+ADULT_HOSTS = frozenset({
+    '155api.com',
+    'xingba111.com',
+    '91md.me',
+    'jkunzyapi.com',
+    'beiyong.slapibf.com',
+    'slapibf.com',
+    'lbapi9.com',
+    'apiyutu.com',
+    'hsckzy.xyz',
+    'apilj.com',
+    'javhd.today',
+    'jav.guru',
+    'javtiful.com',
+    'missav.ws',
+    'missav.live',
+    'www.eporner.com',
+    'eporner.com',
+    'www.xvideos.com',
+    'xvideos.com',
+    'hanime1.me',
+    'supjav.com',
+    'vlxx.sex',
+    'www.hentaicity.com',
+})
+
+ADULT_KEYWORDS = ('番号', '里番', '成人', '伦理', '18+', '麻豆', '杏吧', '黄色仓库', '玉兔', '辣椒', '森林资源', '乐播', '155资源', 'jkun', 'hentai', 'jav', 'porn', 'xvideos')
+
+
+def is_adult_source(source, category='', scope='both'):
+    if scope == 'code':
+        return True
+    host = (urlsplit(str(getattr(source, 'url', '') or '')).hostname or '').lower()
+    if host in ADULT_HOSTS:
+        return True
+    haystack = f'{getattr(source, "name", "")} {category}'.lower()
+    return any(tok in haystack for tok in ADULT_KEYWORDS)
+
 
 def subtitle_model_path(settings_path, custom_dir=''):
     if path := os.environ.get('FILMLIBRARY_MODELS_DIR', '').strip():
@@ -91,9 +131,12 @@ class ResultsModel(QAbstractListModel):
         super().__init__(parent)
         self.rows = []
         self.ordering = []
+        self.all_rows = []
+        self.all_ordering = []
         self.groups = {}
         self.query = ''
         self.code = ''
+        self.filter_name = '全部'
         self._poster_resolver = poster_resolver
 
     def roleNames(self):
@@ -131,11 +174,54 @@ class ResultsModel(QAbstractListModel):
                 idx = self.index(i, 0)
                 self.dataChanged.emit(idx, idx, [self.FilmPoster])
 
+    def _matches_filter(self, key):
+        if self.filter_name == '全部':
+            return True
+        group = self.groups.get(key, ())
+        if not group:
+            return False
+        if self.filter_name == '仅多源':
+            return len(group) > 1
+        return any((item.category or '').strip() == self.filter_name for item in group)
+
+    def available_filters(self):
+        if not self.all_rows:
+            return ['全部']
+        out = ['全部']
+        if any(len(self.groups.get(k, ())) > 1 for k in self.all_rows):
+            out.append('仅多源')
+        counts = {}
+        for k in self.all_rows:
+            group = self.groups.get(k, ())
+            cat = (group[0].category or '').strip() if group else ''
+            if cat:
+                counts[cat] = counts.get(cat, 0) + 1
+        for cat, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]:
+            out.append(cat)
+        return out
+
+    def set_filter(self, name):
+        target = str(name or '全部').strip() or '全部'
+        if target == self.filter_name:
+            return
+        self.beginResetModel()
+        self.filter_name = target
+        self.rows = []
+        self.ordering = []
+        for order, key in zip(self.all_ordering, self.all_rows):
+            if self._matches_filter(key):
+                self.ordering.append(order)
+                self.rows.append(key)
+        self.endResetModel()
+
     def reset(self, query, code):
         self.beginResetModel()
         self.rows.clear()
         self.ordering.clear()
+        self.all_rows.clear()
+        self.all_ordering.clear()
         self.groups.clear()
+        self.filter_name = '全部'
         self.raw_query = query
         self.query = title_key(query)
         self.code = code
@@ -149,22 +235,35 @@ class ResultsModel(QAbstractListModel):
             if not any(item.source.url == film.source.url and item.id == film.id for item in group):
                 had_poster = any(item.poster for item in group)
                 group.append(film)
-                row = self.index(self.rows.index(key), 0)
-                roles = [self.ProviderCount]
-                if not had_poster and film.poster:
-                    roles.append(self.FilmPoster)
-                self.dataChanged.emit(row, row, roles)
+                if key in self.rows:
+                    row = self.index(self.rows.index(key), 0)
+                    roles = [self.ProviderCount]
+                    if not had_poster and film.poster:
+                        roles.append(self.FilmPoster)
+                    self.dataChanged.emit(row, row, roles)
+                elif self._matches_filter(key):
+                    all_idx = self.all_rows.index(key)
+                    order = self.all_ordering[all_idx]
+                    row = bisect_left(self.ordering, order)
+                    self.beginInsertRows(QModelIndex(), row, row)
+                    self.ordering.insert(row, order)
+                    self.rows.insert(row, key)
+                    self.endInsertRows()
         else:
             tier = match_relevance(film.title, getattr(self, 'raw_query', self.query),
                                    code=self.code, film_code=film.code)
             rank = tier if tier is not None else 4
             order = (rank, len(name), name, film.year)
-            row = bisect_left(self.ordering, order)
-            self.beginInsertRows(QModelIndex(), row, row)
-            self.ordering.insert(row, order)
-            self.rows.insert(row, key)
+            all_pos = bisect_left(self.all_ordering, order)
+            self.all_ordering.insert(all_pos, order)
+            self.all_rows.insert(all_pos, key)
             self.groups[key] = [film]
-            self.endInsertRows()
+            if self._matches_filter(key):
+                row = bisect_left(self.ordering, order)
+                self.beginInsertRows(QModelIndex(), row, row)
+                self.ordering.insert(row, order)
+                self.rows.insert(row, key)
+                self.endInsertRows()
 
 
 class FrameProvider(QQuickImageProvider):
@@ -229,6 +328,7 @@ class Library(QObject):
     favoritesChanged = Signal()
     downloadsChanged = Signal()
     dlnaChanged = Signal()
+    adultModeChanged = Signal()
     notice = Signal(str)
 
     def __init__(self, frame_provider, settings_path=DATA):
@@ -301,6 +401,9 @@ class Library(QObject):
         self._volume = max(0, min(200, old_volume)) if isinstance(old_volume, int) else 75
         self._rate = 1.0
         self.auto_next = bool(self.store.get('auto_next', True))
+        self._adult_mode = bool(self.store.get('adult_mode', False))
+        self._buffering = False
+        self.episode_positions = {}
         self._dlna = {'busy': False, 'devices': [], 'feedback': ''}
         self._source_feedback = ''
         self._manifest_busy = False
@@ -389,17 +492,45 @@ class Library(QObject):
             return SCRIPT_PLUGINS[source.url].category
         if source.kind == 'json':
             return 'JSON 扩展'
-        return ''
+        return '成人影视' if is_adult_source(source) else '影视动漫'
+
+    def _source_is_adult(self, source):
+        return is_adult_source(source, self._source_category(source), self._source_scope(source))
+
+    @Property(bool, notify=adultModeChanged)
+    def adultMode(self):
+        return self._adult_mode
+
+    @Slot(bool)
+    def setAdultMode(self, enabled):
+        flag = bool(enabled)
+        if flag == self._adult_mode:
+            return
+        self._adult_mode = flag
+        self.adultModeChanged.emit()
+        self.sourcesChanged.emit()
+        self.save()
+        if not flag:
+            self.notice.emit('已切换至「普通模式」：仅检索常规影视与动漫片源')
+        else:
+            self.notice.emit('已切换至「完整模式」：已解锁全部片源与番号检索')
 
     @Property('QVariantList', notify=sourcesChanged)
     def sources(self):
-        return [{
-            'name': source.name,
-            'url': source.url,
-            'kind': source.kind,
-            'category': self._source_category(source),
-            'enabled': source.url not in self.disabled,
-        } for source in self._sources]
+        rows = []
+        for source in self._sources:
+            adult = self._source_is_adult(source)
+            if adult and not self._adult_mode:
+                continue
+            rows.append({
+                'name': source.name,
+                'url': source.url,
+                'kind': source.kind,
+                'category': self._source_category(source),
+                'adult': adult,
+                'enabled': source.url not in self.disabled,
+            })
+        return rows
 
     @Property('QVariantList', notify=pluginsChanged)
     def pluginRepos(self):
@@ -486,7 +617,11 @@ class Library(QObject):
 
     @Property(int, notify=sourcesChanged)
     def enabledCount(self):
-        return sum(source.url not in self.disabled for source in self._sources)
+        return sum(
+            source.url not in self.disabled
+            for source in self._sources
+            if self._adult_mode or not self._source_is_adult(source)
+        )
 
     @Property(str, notify=sourceFeedbackChanged)
     def sourceFeedback(self):
@@ -499,6 +634,19 @@ class Library(QObject):
     @Property('QVariantMap', notify=searchChanged)
     def searchState(self):
         return dict(self._telemetry)
+
+    @Property('QVariantList', notify=searchChanged)
+    def resultFilters(self):
+        return self._results.available_filters()
+
+    @Property(str, notify=searchChanged)
+    def resultFilter(self):
+        return self._results.filter_name
+
+    @Slot(str)
+    def setResultFilter(self, name):
+        self._results.set_filter(name)
+        self.searchChanged.emit()
 
     def _favorite_identity(self, film):
         if not film:
@@ -577,7 +725,7 @@ class Library(QObject):
         next_name = route_episodes[route_ep_idx + 1][0] if has_next else ''
         return {'title': self.playing['title'] if self.playing else '', 'state': self.state,
                 'duration': self.duration, 'message': self.playback_message,
-                'recovering': self.recovery is not None, 'rate': self._rate,
+                'recovering': self.recovery is not None, 'buffering': self._buffering, 'rate': self._rate,
                 'canDownload': can_download, 'canCast': bool(stream_url), 'streamUrl': stream_url,
                 'hasPrevEpisode': has_prev, 'hasNextEpisode': has_next,
                 'nextEpisodeName': next_name,
@@ -941,9 +1089,11 @@ class Library(QObject):
     def runSearch(self, query, mode='auto'):
         query = clean_query(query)
         if not title_key(query):
-            self.notice.emit('请输入片名或番号。')
+            self.notice.emit('请输入片名。' if not self._adult_mode else '请输入片名或番号。')
             return False
-        code = normalize_code(query) if mode != 'title' else ''
+        if not self._adult_mode and mode == 'code':
+            mode = 'auto'
+        code = normalize_code(query) if (self._adult_mode and mode != 'title') else ''
         if mode == 'code' and not code:
             self.notice.emit('请输入完整番号，例如 ABC-123。')
             return False
@@ -951,7 +1101,9 @@ class Library(QObject):
             code = ''
         active = [
             source for source in self._sources
-            if source.url not in self.disabled and (
+            if source.url not in self.disabled
+            and (self._adult_mode or not self._source_is_adult(source))
+            and (
                 source.kind not in ('web', 'plugin')
                 or (code and self._source_scope(source) in ('code', 'both'))
                 or (not code and self._source_scope(source) in ('title', 'both'))
@@ -1276,12 +1428,44 @@ class Library(QObject):
 
         Thread(target=worker, daemon=True).start()
 
+    def _cross_episode_key(self, route):
+        if not route:
+            return ''
+        ep_label = route.episode[0]
+        ep_id = episode_identity(ep_label) or ep_label.strip().lower()
+        return f'{title_key(route.film.title)}|{ep_id}'
+
     def play_route(self, route, recovery=None):
         film = route.film
         episode, url = route.episode
         line = film.lines[route.line_index][0]
         identity = '|'.join((film.source.url, film.id or film.title, line, str(route.episode_index), episode))
-        self.start_playback(url, f'{film.title} · {episode}', identity=identity, route=route, recovery=recovery)
+        resume_at = None
+        if recovery is None:
+            cross_key = self._cross_episode_key(route)
+            if (
+                self.player
+                and self.route
+                and self.state in ('playing', 'paused')
+                and self._position > 2.0
+                and self._cross_episode_key(self.route) == cross_key
+                and (
+                    self.route.film.source.url != film.source.url
+                    or self.route.line_index != route.line_index
+                    or self.route.episode[1] != url
+                )
+            ):
+                resume_at = self._position
+                mins, secs = divmod(int(resume_at), 60)
+                self.notice.emit(f'已切换至 {film.source.name} / {line}，续播 {mins:02d}:{secs:02d}')
+            else:
+                key = hashlib.sha256(identity.encode()).hexdigest()
+                if key not in self.history and cross_key in self.episode_positions:
+                    resume_at = self.episode_positions[cross_key]
+        self.start_playback(
+            url, f'{film.title} · {episode}',
+            identity=identity, route=route, recovery=recovery, resume_at=resume_at,
+        )
 
     @Slot()
     def downloadSelection(self):
@@ -1449,8 +1633,132 @@ class Library(QObject):
         self.start_playback(url, '播放链接')
         return True
 
+    @Slot(QUrl)
+    def exportConfig(self, url):
+        path = url.toLocalFile() if isinstance(url, QUrl) else str(url or '')
+        if not path:
+            return
+        payload = {
+            'schema': 'muvio_backup_v1',
+            'exportedAt': datetime.now(timezone.utc).isoformat(),
+            'adultMode': self._adult_mode,
+            'sources': [
+                {
+                    **asdict(source),
+                    'category': self._source_category(source),
+                    'scope': self._source_scope(source),
+                    'enabled': source.url not in self.disabled,
+                }
+                for source in self._sources
+            ],
+            'disabled': sorted(self.disabled),
+            'favorites': self.favorites[:48],
+            'recent': self.recent[:16],
+            'history': dict(list(self.history.items())[-300:]),
+        }
+        try:
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+            self.notice.emit(f'已导出配置备份 · {target.name}')
+        except OSError as error:
+            self.notice.emit(f'导出配置失败：{error}')
+
+    @Slot(QUrl)
+    def importConfig(self, url):
+        path = url.toLocalFile() if isinstance(url, QUrl) else str(url or '')
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+            if not isinstance(data, dict):
+                raise ValueError('备份文件格式无效。')
+        except (OSError, ValueError) as error:
+            self.notice.emit(f'导入配置失败：{error}')
+            return
+
+        added_sources = 0
+        raw_sources = data.get('sources')
+        if isinstance(raw_sources, list) and raw_sources:
+            try:
+                added, _, _ = import_sources(json.dumps({'sources': raw_sources}, ensure_ascii=False), self._sources)
+                if added:
+                    self._sources.extend(added)
+                    added_sources = len(added)
+            except ValueError:
+                pass
+            for item in raw_sources:
+                if isinstance(item, dict) and isinstance(item.get('url'), str):
+                    clean = http_url(item['url'])
+                    if clean and item.get('enabled') is False:
+                        self.disabled.add(clean)
+        raw_disabled = data.get('disabled')
+        if isinstance(raw_disabled, list):
+            for u in raw_disabled:
+                if isinstance(u, str) and u.strip():
+                    self.disabled.add(u.strip())
+
+        added_favs = 0
+        raw_favs = data.get('favorites')
+        if isinstance(raw_favs, list):
+            existing_favs = {item.get('key') for item in self.favorites}
+            merged_favs = list(self.favorites)
+            for item in raw_favs:
+                if not isinstance(item, dict):
+                    continue
+                key = str(item.get('key') or '').strip()
+                title = str(item.get('title') or '').strip()
+                src = item.get('source')
+                if key and title and isinstance(src, dict) and key not in existing_favs:
+                    existing_favs.add(key)
+                    merged_favs.insert(0, {
+                        'key': key,
+                        'title': title,
+                        'id': str(item.get('id') or item.get('filmId') or ''),
+                        'year': str(item.get('year') or ''),
+                        'category': str(item.get('category') or ''),
+                        'note': str(item.get('note') or ''),
+                        'description': str(item.get('description') or ''),
+                        'code': str(item.get('code') or ''),
+                        'page_url': str(item.get('page_url') or item.get('pageUrl') or ''),
+                        'poster': str(item.get('poster') or ''),
+                        'source': {
+                            'name': str(src.get('name') or ''),
+                            'url': str(src.get('url') or ''),
+                            'kind': str(src.get('kind') or 'maccms'),
+                            'detail_url': str(src.get('detail_url') or src.get('detailUrl') or ''),
+                        },
+                    })
+                    added_favs += 1
+            self.favorites = merged_favs[:48]
+
+        raw_hist = data.get('history')
+        if isinstance(raw_hist, dict):
+            for k, v in raw_hist.items():
+                if isinstance(k, str) and isinstance(v, (int, float)) and v > 0:
+                    self.history[k] = float(v)
+        raw_recent = data.get('recent')
+        if isinstance(raw_recent, list):
+            seen_recent = {item.get('key') for item in self.recent}
+            for item in raw_recent:
+                if isinstance(item, dict) and isinstance(item.get('key'), str) and isinstance(item.get('title'), str) and isinstance(item.get('address'), str):
+                    if item['key'] not in seen_recent:
+                        seen_recent.add(item['key'])
+                        self.recent.append(item)
+            self.recent = self.recent[:16]
+
+        if isinstance(data.get('adultMode'), bool):
+            self._adult_mode = data['adultMode']
+            self.adultModeChanged.emit()
+
+        self.sourcesChanged.emit()
+        self.favoritesChanged.emit()
+        self.recentChanged.emit()
+        self.save()
+        self.notice.emit(f'已导入配置：新增 {added_sources} 个片源、{added_favs} 条收藏')
+
     def start_playback(self, address, title, local=False, identity=None, key=None, restart=False,
-                       route=None, recovery=None, referer=''):
+                       route=None, recovery=None, referer='', resume_at=None):
         self.reset_subtitles()
         if self.player:
             self.remember()
@@ -1464,9 +1772,12 @@ class Library(QObject):
         initial = self.history.get(key, 0) if not restart else 0
         if recovery:
             initial = recovery.position
+        elif resume_at is not None and not restart:
+            initial = max(0.0, float(resume_at))
         self.player = Playback(address, start=initial, volume=self._volume, local=local,
                                referer=effective_referer, rate=self._rate)
         self.state = 'loading'
+        self._buffering = False
         self.playback_message = f'正在尝试 {route.film.source.name} 的同一集…' if recovery else ''
         self._frame_url = ''
         self._position = self._buffered_position = self.duration = self.last_saved = 0.0
@@ -1534,6 +1845,7 @@ class Library(QObject):
         self.player = self.playing = None
         self.route = self.route_selection = self.recovery = None
         self.state, self.playback_message = 'idle', ''
+        self._buffering = False
         self.provider.clear()
         self._frame_url = ''
         self._position = self._buffered_position = self.duration = self.last_saved = 0.0
@@ -1946,6 +2258,12 @@ class Library(QObject):
                 self._buffered_position = value
                 self.positionChanged.emit()
             return
+        if kind == 'buffering':
+            flag = bool(value)
+            if flag != self._buffering:
+                self._buffering = flag
+                self.mediaChanged.emit()
+            return
         if kind == 'tracks':
             self.track_info = dict(value)
             self.mediaChanged.emit()
@@ -1978,6 +2296,7 @@ class Library(QObject):
         elif kind == 'warning':
             self.playback_message = value
         elif kind == 'error':
+            self._buffering = False
             if self.recovery:
                 self.player.stop()
                 self.reset_subtitles()
@@ -1990,6 +2309,7 @@ class Library(QObject):
             self.reset_subtitles()
             self.state, self.playback_message = 'error', value
         elif kind == 'ended':
+            self._buffering = False
             self.state, self._position = 'ended', value
             self.positionChanged.emit()
             self.remember()
@@ -2157,10 +2477,14 @@ class Library(QObject):
         finished = self.state == 'ended' or (self.duration and self._position >= self.duration - 3)
         if finished:
             self.history.pop(key, None)
+            if self.route:
+                self.episode_positions.pop(self._cross_episode_key(self.route), None)
             saved_pos = 0.0
         elif self._position > 2:
             self.history.pop(key, None)
             self.history[key] = round(self._position, 2)
+            if self.route:
+                self.episode_positions[self._cross_episode_key(self.route)] = round(self._position, 2)
             saved_pos = round(self._position, 2)
         else:
             return
@@ -2180,7 +2504,7 @@ class Library(QObject):
 
     def save(self):
         self.store.update(sources=[asdict(source) for source in self._sources], disabled=sorted(self.disabled),
-                          volume=self._volume, auto_next=self.auto_next,
+                          volume=self._volume, auto_next=self.auto_next, adult_mode=self._adult_mode,
                           history=dict(list(self.history.items())[-300:]),
                           recent=self.recent[:16],
                           favorites=self.favorites[:48],

@@ -32,10 +32,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class MuvioUiState(
     val query: String = "",
     val searchMode: SearchMode = SearchMode.AUTO,
+    val adultMode: Boolean = false,
     val searching: Boolean = false,
     val searched: Boolean = false,
     val searchDone: Int = 0,
@@ -75,6 +78,7 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(
         MuvioUiState(
+            adultMode = store.loadAdultMode(),
             sources = store.loadSources(CatalogEngine.defaultSources()),
             history = store.loadHistory(),
             favorites = store.loadFavorites(),
@@ -89,6 +93,7 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
     private var probeJob: Job? = null
     private var failoverJob: Job? = null
     private var dlnaJob: Job? = null
+    private val episodeResumeCache = mutableMapOf<String, Long>()
 
     private data class SpeedSample(
         val bytes: Long,
@@ -111,6 +116,21 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
         if (q.trim().isEmpty() && (_state.value.searched || _state.value.searching)) {
             clearSearch()
         }
+    }
+
+    fun setAdultMode(enabled: Boolean) {
+        if (_state.value.adultMode == enabled) return
+        store.saveAdultMode(enabled)
+        _state.update {
+            it.copy(
+                adultMode = enabled,
+                searchMode = if (!enabled && it.searchMode == SearchMode.CODE) SearchMode.AUTO else it.searchMode,
+            )
+        }
+        toast(
+            if (enabled) "已切换至「完整模式」：已解锁全部片源与番号检索"
+            else "已切换至「普通模式」：仅检索常规影视与动漫片源"
+        )
     }
 
     fun setSearchMode(mode: SearchMode) {
@@ -171,12 +191,14 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runSearch() {
         val raw = CatalogEngine.cleanQuery(_state.value.query)
+        val adult = _state.value.adultMode
         if (raw.isEmpty()) {
-            toast("请输入片名或番号")
+            toast(if (adult) "请输入片名或番号" else "请输入电影、剧集或动漫名称")
             return
         }
-        val mode = _state.value.searchMode
-        var code = if (mode != SearchMode.TITLE) CatalogEngine.normalizeCode(raw) else ""
+        val rawMode = _state.value.searchMode
+        val mode = if (!adult && rawMode == SearchMode.CODE) SearchMode.AUTO else rawMode
+        var code = if (adult && mode != SearchMode.TITLE) CatalogEngine.normalizeCode(raw) else ""
         if (mode == SearchMode.CODE && code.isEmpty()) {
             toast("请输入完整番号，例如 ABC-123")
             return
@@ -185,11 +207,13 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
             code = ""
         }
         val active = _state.value.sources.filter { s ->
-            s.enabled && (
-                s.kind != "web" ||
-                    (code.isNotEmpty() && s.scope in setOf("code", "both")) ||
-                    (code.isEmpty() && s.scope in setOf("title", "both"))
-                )
+            s.enabled &&
+                (adult || !CatalogEngine.isAdultSource(s)) &&
+                (
+                    s.kind != "web" ||
+                        (code.isNotEmpty() && s.scope in setOf("code", "both")) ||
+                        (code.isEmpty() && s.scope in setOf("title", "both"))
+                    )
         }
         if (active.isEmpty()) {
             toast("请先在「片源」中启用至少一个片源")
@@ -443,7 +467,25 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
         val title = if (line.episodes.size <= 1) film.title else "${film.title} · ${ep.name}"
         val referer = film.streamReferers[ep.url] ?: film.pageUrl
         val key = "${film.source.url}|${film.id}|${ep.name}"
-        val savedPos = _state.value.history.firstOrNull { it.key == key }?.positionMs ?: 0L
+        val crossKey = "${CatalogEngine.titleKey(film.title)}|${normalizeEpisodeTag(ep.name)}"
+        val exactPos = _state.value.history.firstOrNull { it.key == key }?.positionMs ?: 0L
+        val inheritedPos = if (exactPos > 0L) {
+            0L
+        } else {
+            episodeResumeCache[crossKey]
+                ?: _state.value.history.firstOrNull { rec ->
+                    rec.positionMs > 2000L && (
+                        rec.title == title ||
+                            CatalogEngine.titleKey(rec.title) == CatalogEngine.titleKey(title)
+                        )
+                }?.positionMs
+                ?: 0L
+        }
+        val savedPos = if (exactPos > 0L) exactPos else inheritedPos
+        if (inheritedPos > 2000L) {
+            val sec = inheritedPos / 1000L
+            toast("已自动继承上次观看进度 %02d:%02d".format(sec / 60, sec % 60))
+        }
 
         val failoverLines = buildList {
             film.lines.forEachIndexed { otherLineIdx, otherLine ->
@@ -680,6 +722,14 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
     private fun persistHistoryRecord(current: PlayingMedia, positionMs: Long, durationMs: Long) {
         if (positionMs <= 2000L) return
         val finished = durationMs > 0L && positionMs >= durationMs - 3000L
+        val filmName = current.filmTitle.ifBlank { current.title }
+        val epName = current.targetEpisodeName.ifBlank {
+            current.episodes.getOrNull(current.currentEpisodeIdx)?.name.orEmpty()
+        }
+        if (filmName.isNotBlank()) {
+            val crossKey = "${CatalogEngine.titleKey(filmName)}|${normalizeEpisodeTag(epName)}"
+            if (finished) episodeResumeCache.remove(crossKey) else episodeResumeCache[crossKey] = positionMs
+        }
         val rec = WatchRecord(
             key = current.historyKey.ifBlank { current.url },
             title = current.title,
@@ -692,6 +742,225 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
         val updated = (listOf(rec) + _state.value.history.filterNot { it.key == rec.key }).take(24)
         store.saveHistory(updated)
         _state.update { it.copy(history = updated) }
+    }
+
+    fun exportBackupJson(): String {
+        val cur = _state.value
+        val root = JSONObject().apply {
+            put("schema", "muvio_backup_v1")
+            put("adultMode", cur.adultMode)
+            put(
+                "sources",
+                JSONArray().apply {
+                    cur.sources.forEach { s ->
+                        put(
+                            JSONObject().apply {
+                                put("name", s.name)
+                                put("url", s.url)
+                                put("kind", s.kind)
+                                put("category", s.category)
+                                put("scope", s.scope)
+                                put("enabled", s.enabled)
+                                put("detailUrl", s.detailUrl)
+                                put("pluginId", s.pluginId)
+                            }
+                        )
+                    }
+                }
+            )
+            put(
+                "disabled",
+                JSONArray().apply {
+                    cur.sources.filterNot { it.enabled }.forEach { put(it.url) }
+                }
+            )
+            put(
+                "favorites",
+                JSONArray().apply {
+                    cur.favorites.forEach { f ->
+                        put(
+                            JSONObject().apply {
+                                put("key", f.key)
+                                put("title", f.title)
+                                put("filmId", f.filmId)
+                                put("year", f.year)
+                                put("category", f.category)
+                                put("note", f.note)
+                                put("description", f.description)
+                                put("poster", f.poster)
+                                put("code", f.code)
+                                put("pageUrl", f.pageUrl)
+                                put(
+                                    "source",
+                                    JSONObject().apply {
+                                        put("name", f.source.name)
+                                        put("url", f.source.url)
+                                        put("kind", f.source.kind)
+                                        put("category", f.source.category)
+                                        put("scope", f.source.scope)
+                                        put("enabled", f.source.enabled)
+                                        put("detailUrl", f.source.detailUrl)
+                                        put("pluginId", f.source.pluginId)
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }
+            )
+            put(
+                "recent",
+                JSONArray().apply {
+                    cur.history.forEach { h ->
+                        put(
+                            JSONObject().apply {
+                                put("key", h.key)
+                                put("title", h.title)
+                                put("address", h.url)
+                                put("url", h.url)
+                                put("referer", h.referer)
+                                put("poster", h.poster)
+                                put("positionMs", h.positionMs)
+                                put("durationMs", h.durationMs)
+                                put("position", h.positionMs / 1000.0)
+                                put("duration", h.durationMs / 1000.0)
+                            }
+                        )
+                    }
+                }
+            )
+        }
+        return root.toString(2)
+    }
+
+    fun importBackupJson(raw: String) {
+        val parsed = runCatching { JSONObject(raw) }.getOrElse {
+            toast("备份文件格式无效，无法解析 JSON")
+            return
+        }
+        val existingSourceUrls = _state.value.sources.mapTo(mutableSetOf()) { CatalogEngine.httpUrl(it.url) }
+        val disabledSet = mutableSetOf<String>()
+        parsed.optJSONArray("disabled")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val u = CatalogEngine.httpUrl(arr.optString(i))
+                if (u.isNotEmpty()) disabledSet.add(u)
+            }
+        }
+        val addedSources = mutableListOf<SourceItem>()
+        parsed.optJSONArray("sources")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val cleanUrl = CatalogEngine.httpUrl(o.optString("url"))
+                val name = o.optString("name").trim()
+                if (cleanUrl.isEmpty() || name.isEmpty()) continue
+                val enabled = o.optBoolean("enabled", true) && cleanUrl !in disabledSet
+                if (!enabled) disabledSet.add(cleanUrl)
+                if (existingSourceUrls.add(cleanUrl)) {
+                    addedSources.add(
+                        SourceItem(
+                            name = name,
+                            url = cleanUrl,
+                            kind = o.optString("kind", "maccms"),
+                            category = o.optString("category"),
+                            scope = o.optString("scope", "both"),
+                            enabled = enabled,
+                            detailUrl = o.optString("detailUrl", o.optString("detail_url")),
+                            pluginId = o.optString("pluginId"),
+                        )
+                    )
+                }
+            }
+        }
+        val mergedSources = (_state.value.sources + addedSources).map { s ->
+            if (CatalogEngine.httpUrl(s.url) in disabledSet) s.copy(enabled = false) else s
+        }
+        store.saveSources(mergedSources)
+
+        val existingFavKeys = _state.value.favorites.mapTo(mutableSetOf()) { it.key }
+        val addedFavs = mutableListOf<FavoriteRecord>()
+        parsed.optJSONArray("favorites")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val s = o.optJSONObject("source") ?: continue
+                val key = o.optString("key").trim()
+                val title = o.optString("title").trim()
+                val srcUrl = CatalogEngine.httpUrl(s.optString("url"))
+                val srcName = s.optString("name").trim()
+                if (key.isEmpty() || title.isEmpty() || srcUrl.isEmpty() || srcName.isEmpty()) continue
+                if (existingFavKeys.add(key)) {
+                    addedFavs.add(
+                        FavoriteRecord(
+                            key = key,
+                            title = title,
+                            filmId = o.optString("filmId", o.optString("id")),
+                            year = o.optString("year"),
+                            category = o.optString("category"),
+                            note = o.optString("note"),
+                            description = o.optString("description"),
+                            poster = o.optString("poster"),
+                            code = o.optString("code"),
+                            pageUrl = o.optString("pageUrl", o.optString("page_url")),
+                            source = SourceItem(
+                                name = srcName,
+                                url = srcUrl,
+                                kind = s.optString("kind", "maccms"),
+                                category = s.optString("category"),
+                                scope = s.optString("scope", "both"),
+                                enabled = s.optBoolean("enabled", true),
+                                detailUrl = s.optString("detailUrl", s.optString("detail_url")),
+                                pluginId = s.optString("pluginId"),
+                            ),
+                        )
+                    )
+                }
+            }
+        }
+        val mergedFavs = (addedFavs + _state.value.favorites).take(48)
+        store.saveFavorites(mergedFavs)
+
+        val existingHistKeys = _state.value.history.mapTo(mutableSetOf()) { it.key }
+        val addedHist = mutableListOf<WatchRecord>()
+        parsed.optJSONArray("recent")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("key").trim()
+                val title = o.optString("title").trim()
+                val url = CatalogEngine.httpUrl(o.optString("url", o.optString("address")))
+                if (key.isEmpty() || title.isEmpty() || url.isEmpty()) continue
+                if (existingHistKeys.add(key)) {
+                    val posMs = if (o.has("positionMs")) o.optLong("positionMs", 0L)
+                    else (o.optDouble("position", 0.0) * 1000.0).toLong()
+                    val durMs = if (o.has("durationMs")) o.optLong("durationMs", 0L)
+                    else (o.optDouble("duration", 0.0) * 1000.0).toLong()
+                    addedHist.add(
+                        WatchRecord(
+                            key = key,
+                            title = title,
+                            url = url,
+                            referer = o.optString("referer"),
+                            poster = o.optString("poster"),
+                            positionMs = posMs.coerceAtLeast(0L),
+                            durationMs = durMs.coerceAtLeast(0L),
+                        )
+                    )
+                }
+            }
+        }
+        val mergedHist = (_state.value.history + addedHist).take(24)
+        store.saveHistory(mergedHist)
+
+        val nextAdult = if (parsed.has("adultMode")) parsed.optBoolean("adultMode", _state.value.adultMode) else _state.value.adultMode
+        store.saveAdultMode(nextAdult)
+
+        _state.update {
+            it.copy(
+                adultMode = nextAdult,
+                sources = mergedSources,
+                favorites = mergedFavs,
+                history = mergedHist,
+            )
+        }
+        toast("已导入备份：新增 ${addedSources.size} 个片源、${addedFavs.size} 条收藏")
     }
 
     fun playDirectUrl(url: String, title: String = "直链播放", referer: String = "", startMs: Long = 0L) {

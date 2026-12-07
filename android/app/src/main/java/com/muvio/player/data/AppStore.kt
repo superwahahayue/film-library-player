@@ -201,6 +201,12 @@ class AppStore(private val context: Context) {
         prefs.edit().putString("downloads", arr.toString()).apply()
     }
 
+    fun loadAdultMode(): Boolean = prefs.getBoolean("adult_mode", false)
+
+    fun saveAdultMode(enabled: Boolean) {
+        prefs.edit().putBoolean("adult_mode", enabled).apply()
+    }
+
     fun loadSearchHistory(): List<String> {
         val raw = prefs.getString("search_history", null) ?: return emptyList()
         return runCatching {

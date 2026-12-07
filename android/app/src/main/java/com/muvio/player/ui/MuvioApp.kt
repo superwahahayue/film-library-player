@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -107,6 +109,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.muvio.player.data.CatalogEngine
 import com.muvio.player.model.DownloadRecord
 import com.muvio.player.model.FavoriteRecord
 import com.muvio.player.model.FilmGroup
@@ -157,6 +160,26 @@ fun MuvioApp(vm: MuvioViewModel) {
                             }
                         },
                         actions = {
+                            val modeShape = RoundedCornerShape(999.dp)
+                            Surface(
+                                color = if (state.adultMode) MuvioColors.AccentSoft else MuvioColors.Elevated,
+                                shape = modeShape,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .then(
+                                        if (state.adultMode) Modifier.border(1.dp, MuvioColors.Accent.copy(alpha = 0.55f), modeShape)
+                                        else Modifier.border(1.dp, MuvioColors.Line, modeShape)
+                                    ),
+                                onClick = { vm.setAdultMode(!state.adultMode) },
+                            ) {
+                                Text(
+                                    text = if (state.adultMode) "完整模式" else "普通模式",
+                                    color = if (state.adultMode) MuvioColors.Accent else MuvioColors.Muted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
                             IconButton(onClick = { showLinkDialog = true }) {
                                 Icon(Icons.Default.Link, contentDescription = "播放链接", tint = MuvioColors.Muted)
                             }
@@ -337,9 +360,38 @@ private fun MuvioToastPill(message: String, modifier: Modifier = Modifier) {
 private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    var resultFilter by remember(state.query, state.searched) { mutableStateOf("全部") }
+    val resultFilters = remember(state.results) {
+        if (state.results.isEmpty()) listOf("全部")
+        else buildList {
+            add("全部")
+            if (state.results.any { it.providerCount > 1 }) add("仅多源")
+            val catCounts = LinkedHashMap<String, Int>()
+            state.results.forEach { g ->
+                val c = g.primary.category.trim()
+                if (c.isNotEmpty()) catCounts[c] = (catCounts[c] ?: 0) + 1
+            }
+            catCounts.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .take(8)
+                .forEach { add(it.key) }
+        }
+    }
+    val activeResultFilter = if (resultFilter in resultFilters) resultFilter else "全部"
+    val displayedResults = remember(state.results, activeResultFilter) {
+        when (activeResultFilter) {
+            "全部" -> state.results
+            "仅多源" -> state.results.filter { it.providerCount > 1 }
+            else -> state.results.filter { g -> g.items.any { it.category.trim() == activeResultFilter } }
+        }
+    }
+    val availableModes = remember(state.adultMode) {
+        if (state.adultMode) SearchMode.entries else listOf(SearchMode.AUTO, SearchMode.TITLE)
+    }
     val triggerSearch: () -> Unit = {
         focusManager.clearFocus()
         keyboard?.hide()
+        resultFilter = "全部"
         vm.runSearch()
     }
 
@@ -356,7 +408,13 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
             OutlinedTextField(
                 value = state.query,
                 onValueChange = { vm.setQuery(it) },
-                placeholder = { Text("搜索片名或番号（如 ABC-123）", color = MuvioColors.Subdued, fontSize = 13.sp) },
+                placeholder = {
+                    Text(
+                        if (state.adultMode) "搜索片名或番号（如 ABC-123）" else "搜索电影、剧集或动漫",
+                        color = MuvioColors.Subdued,
+                        fontSize = 13.sp,
+                    )
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
                 colors = textFieldColors(),
@@ -388,7 +446,7 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SearchMode.entries.forEach { mode ->
+            availableModes.forEach { mode ->
                 FilterChip(
                     selected = state.searchMode == mode,
                     onClick = {
@@ -434,11 +492,35 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
             }
         } else if (state.searched) {
             Text(
-                text = "${state.results.size} 部结果" + if (state.searchErrors > 0) " · ${state.searchErrors} 个源连接失败" else "",
+                text = (if (activeResultFilter == "全部") "${state.results.size} 部结果" else "筛选出 ${displayedResults.size} / ${state.results.size} 部") +
+                    if (state.searchErrors > 0) " · ${state.searchErrors} 个源连接失败" else "",
                 color = MuvioColors.Subdued,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(vertical = 4.dp),
             )
+        }
+
+        if (state.searched && resultFilters.size > 1) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+            ) {
+                items(resultFilters, key = { it }) { tag ->
+                    FilterChip(
+                        selected = activeResultFilter == tag,
+                        onClick = { resultFilter = tag },
+                        label = { Text(tag, fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MuvioColors.AccentSoft,
+                            selectedLabelColor = MuvioColors.Accent,
+                            containerColor = MuvioColors.Panel,
+                            labelColor = MuvioColors.Muted,
+                        ),
+                    )
+                }
+            }
         }
 
         if (state.searched && !state.searching && state.results.isEmpty()) {
@@ -690,7 +772,7 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
                         }
                     }
                 } else {
-                    items(state.results, key = { it.key }) { group ->
+                    items(displayedResults, key = { it.key }) { group ->
                         FilmResultCard(group = group, onClick = { vm.selectGroup(group) })
                     }
                 }
@@ -1081,20 +1163,48 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
 
 @Composable
 private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var subTab by remember { mutableIntStateOf(0) } // 0=已添加片源, 1=官方插件仓库
     var selectedCategory by remember { mutableStateOf("全部") }
 
-    val categories = remember(state.sources) {
-        val cats = state.sources
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(vm.exportBackupJson().toByteArray(Charsets.UTF_8))
+                }
+            }.isSuccess
+            vm.showToast(if (ok) "已导出配置备份（支持导入桌面端）" else "导出配置失败")
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            if (raw != null) vm.importBackupJson(raw) else vm.showToast("无法读取所选备份文件")
+        }
+    }
+
+    val visibleSources = remember(state.sources, state.adultMode) {
+        if (state.adultMode) state.sources
+        else state.sources.filterNot { CatalogEngine.isAdultSource(it) }
+    }
+    val categories = remember(visibleSources) {
+        val cats = visibleSources
             .map { it.category.trim().ifEmpty { "其他" } }
             .distinct()
         listOf("全部") + cats
     }
     val activeCategory = if (selectedCategory in categories) selectedCategory else "全部"
-    val filteredSources = remember(state.sources, activeCategory) {
-        if (activeCategory == "全部") state.sources
-        else state.sources.filter { it.category.trim().ifEmpty { "其他" } == activeCategory }
+    val filteredSources = remember(visibleSources, activeCategory) {
+        if (activeCategory == "全部") visibleSources
+        else visibleSources.filter { it.category.trim().ifEmpty { "其他" } == activeCategory }
     }
     val enabledCount = filteredSources.count { it.enabled }
     val hasFailedProbe = state.sourceProbes.values.any { !it.ok }
@@ -1105,11 +1215,14 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             FilterChip(
                 selected = subTab == 0,
                 onClick = { subTab = 0 },
-                label = { Text("已添加片源 (${state.sources.size})") },
+                label = { Text("片源 (${visibleSources.size})", fontSize = 12.sp) },
             )
             FilterChip(
                 selected = subTab == 1,
@@ -1117,10 +1230,23 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
                     subTab = 1
                     if (state.repoPlugins.isEmpty()) vm.syncOfficialRepo()
                 },
-                label = { Text("插件仓库") },
+                label = { Text("插件仓库", fontSize = 12.sp) },
             )
             Spacer(Modifier.weight(1f))
-            if (subTab == 1) {
+            if (subTab == 0) {
+                TextButton(
+                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text("导入", color = MuvioColors.Muted, fontSize = 12.sp)
+                }
+                TextButton(
+                    onClick = { exportBackupLauncher.launch("muvio-backup.json") },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text("导出", color = MuvioColors.Accent, fontSize = 12.sp)
+                }
+            } else {
                 IconButton(onClick = { vm.syncOfficialRepo() }) {
                     Icon(Icons.Default.Refresh, contentDescription = "刷新仓库", tint = MuvioColors.Accent)
                 }

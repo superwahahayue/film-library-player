@@ -1,9 +1,15 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import av
 
+from app import is_adult_source
+from catalog import Source
 from dlna import cast_to_renderer, parse_device_description
+from hls_relay import _KeepAlivePool
 from playback import Playback, build_tempo_filter
 
 
@@ -71,6 +77,35 @@ class DlnaAndPlaybackUpgradeTests(unittest.TestCase):
         self.assertEqual((width, height), (320, 180))
         self.assertGreaterEqual(stride, width * 3)
         self.assertEqual(len(data), stride * height)
+
+    def test_adult_source_classification_and_hls_pool_reuse(self):
+        normal_src = Source('量子资源', 'https://cj.lziapi.com/api.php/provide/vod/from/lzm3u8')
+        anime_src = Source('Donghuastream', 'https://donghuastream.org/', 'web')
+        adult_maccms = Source('杏吧资源', 'https://xingba111.com/api.php/provide/vod')
+        adult_web = Source('MissAV', 'https://missav.ws/', 'web')
+        self.assertFalse(is_adult_source(normal_src, '影视动漫', 'both'))
+        self.assertFalse(is_adult_source(anime_src, '国漫动画', 'title'))
+        self.assertTrue(is_adult_source(adult_maccms, '成人影视', 'both'))
+        self.assertTrue(is_adult_source(adult_web, '番号检索', 'code'))
+
+        pool = _KeepAlivePool(max_per_host=2)
+        try:
+            class FakeConn:
+                def __init__(self):
+                    self.sock = object()
+                    self.closed = False
+                def close(self):
+                    self.closed = True
+                    self.sock = None
+
+            c1 = FakeConn()
+            pool.release('cdn.surrit.com', c1)
+            self.assertIs(pool.acquire('cdn.surrit.com'), c1)
+            pool.release('cdn.surrit.com', c1)
+            pool.close()
+            self.assertTrue(c1.closed)
+        finally:
+            pool.close()
 
 
 if __name__ == '__main__':

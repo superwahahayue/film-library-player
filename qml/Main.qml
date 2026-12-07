@@ -144,7 +144,9 @@ ApplicationWindow {
     }
 
     function submitSearch() {
-        if (library.runSearch(searchField.text, ["auto", "title", "code"][searchMode.currentIndex]))
+        const modes = library.adultMode ? ["auto", "title", "code"] : ["auto", "title"]
+        const picked = modes[Math.max(0, Math.min(modes.length - 1, searchMode.currentIndex))]
+        if (library.runSearch(searchField.text, picked))
             searchResults.forceActiveFocus()
     }
 
@@ -344,6 +346,17 @@ ApplicationWindow {
                     }
                 }
                 Item { Layout.fillWidth: true }
+                MotionButton {
+                    objectName: "adultModeToggle"
+                    touch: 34
+                    text: library.adultMode ? "完整模式" : "普通模式"
+                    appearance: "quiet"
+                    activeDot: library.adultMode
+                    hint: library.adultMode
+                          ? "当前已解锁全部片源与番号检索（点击切回普通模式）"
+                          : "当前仅检索常规影视与动漫片源（点击切至完整模式）"
+                    onClicked: library.setAdultMode(!library.adultMode)
+                }
                 MotionButton { objectName: "manageSources"; touch: 34; text: "片源管理"; iconName: "layers"; appearance: "quiet"; onClicked: sourceSheet.open() }
                 MotionButton {
                     objectName: "manageDownloads"
@@ -422,7 +435,7 @@ ApplicationWindow {
                             Accessible.name: "搜索方式"
                             Layout.preferredWidth: 74
                             Layout.preferredHeight: 28
-                            model: ["自动", "片名", "番号"]
+                            model: library.adultMode ? ["自动", "片名", "番号"] : ["自动", "片名"]
                             currentIndex: 0
                         }
                     }
@@ -440,7 +453,9 @@ ApplicationWindow {
                             color: Theme.text
                             selectionColor: Theme.selected
                             selectedTextColor: Theme.text
-                            placeholderText: ["搜索片名或番号", "输入电影或剧集名称", "输入番号，如 ABC-123"][searchMode.currentIndex]
+                            placeholderText: library.adultMode
+                                             ? (["搜索片名或番号", "输入电影或剧集名称", "输入番号，如 ABC-123"][searchMode.currentIndex] || "搜索片名或番号")
+                                             : (["搜索电影、剧集或动漫", "输入电影或剧集名称"][searchMode.currentIndex] || "搜索电影、剧集或动漫")
                             placeholderTextColor: Theme.subdued
                             selectByMouse: true
                             leftPadding: 38
@@ -505,6 +520,49 @@ ApplicationWindow {
                             width: parent.width * (library.searchState.busy && library.searchState.total ? library.searchState.done / library.searchState.total : 0)
                             height: parent.height; radius: 1; color: Theme.accent
                             Behavior on width { NumberAnimation { duration: Theme.reveal; easing.type: Easing.OutCubic } }
+                        }
+                    }
+                    Flickable {
+                        id: resultFilterStrip
+                        objectName: "resultFilterStrip"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+                        visible: library.searchState.searched && (library.resultFilters || []).length > 1
+                        clip: true
+                        contentWidth: filterChipRow.implicitWidth
+                        contentHeight: height
+                        flickableDirection: Flickable.HorizontalFlick
+                        Row {
+                            id: filterChipRow
+                            spacing: 6
+                            Repeater {
+                                model: library.resultFilters || []
+                                delegate: Rectangle {
+                                    required property string modelData
+                                    readonly property bool active: library.resultFilter === modelData
+                                    height: 26
+                                    width: filterChipLabel.implicitWidth + 18
+                                    radius: 13
+                                    color: active ? Theme.accentSoft : filterMouse.containsMouse ? Theme.hovered : Theme.panel
+                                    border.width: 1
+                                    border.color: active ? Theme.lineAccent : Theme.line
+                                    Text {
+                                        id: filterChipLabel
+                                        anchors.centerIn: parent
+                                        text: modelData
+                                        color: active ? Theme.accent : Theme.muted
+                                        font.family: Theme.family; font.pixelSize: 11
+                                        font.weight: active ? Font.DemiBold : Font.Normal
+                                    }
+                                    MouseArea {
+                                        id: filterMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: library.setResultFilter(modelData)
+                                    }
+                                }
+                            }
                         }
                     }
                     Item {
@@ -1090,6 +1148,32 @@ ApplicationWindow {
                                 font.family: Theme.family
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        id: bufferingPill
+                        objectName: "bufferingPill"
+                        anchors.centerIn: parent
+                        width: bufRow.implicitWidth + 28
+                        height: 38
+                        radius: 19
+                        color: "#cc090a0e"
+                        border.color: Theme.lineStrong
+                        visible: library.media.state === "playing" && !!library.media.buffering && !stage.working && window.hudBadgeText.length === 0
+                        z: 3
+                        RowLayout {
+                            id: bufRow
+                            anchors.centerIn: parent
+                            spacing: 8
+                            SpinRing { Layout.preferredWidth: 16; Layout.preferredHeight: 16; stroke: 2.0; running: bufferingPill.visible }
+                            Text {
+                                text: "正在缓冲…"
+                                color: Theme.text
+                                font.family: Theme.family
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
                             }
                         }
                     }

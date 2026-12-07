@@ -840,6 +840,45 @@ object CatalogEngine {
         throw IllegalStateException("该脚本插件暂未提供安卓适配规则")
     }
 
+    private val adultHosts = setOf(
+        "155api.com",
+        "xingba111.com",
+        "91md.me",
+        "jkunzyapi.com",
+        "beiyong.slapibf.com",
+        "slapibf.com",
+        "lbapi9.com",
+        "apiyutu.com",
+        "hsckzy.xyz",
+        "apilj.com",
+        "javhd.today",
+        "jav.guru",
+        "javtiful.com",
+        "missav.ws",
+        "missav.live",
+        "www.eporner.com",
+        "eporner.com",
+        "www.xvideos.com",
+        "xvideos.com",
+        "hanime1.me",
+        "supjav.com",
+        "vlxx.sex",
+        "www.hentaicity.com",
+    )
+
+    private val adultKeywords = listOf(
+        "番号", "里番", "成人", "伦理", "18+", "麻豆", "杏吧", "黄色仓库",
+        "玉兔", "辣椒", "森林资源", "乐播", "155资源", "jkun", "hentai", "jav", "porn", "xvideos",
+    )
+
+    fun isAdultSource(source: SourceItem): Boolean {
+        if (source.scope == "code") return true
+        val host = runCatching { URI(source.url).host }.getOrNull().orEmpty().lowercase()
+        if (host in adultHosts) return true
+        val haystack = "${source.name} ${source.category}".lowercase()
+        return adultKeywords.any { it in haystack }
+    }
+
     private val probeClient: OkHttpClient by lazy {
         httpClient.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)

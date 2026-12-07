@@ -363,6 +363,8 @@ class Playback:
         waiting_for_seek_frame = False
         audio_started = False
         end_of_input = False
+        buffering = False
+        last_frame_time = time.monotonic()
         last_notice = -1.0
         last_video = None
         last_media = 0.0
@@ -412,6 +414,10 @@ class Playback:
                     requested_pause = value
                     if not waiting_for_seek_frame and paused != value:
                         paused = value
+                        last_frame_time = now
+                        if buffering and paused:
+                            buffering = False
+                            self.events.put(('buffering', False))
                         if not paused and clock_base_time is not None:
                             clock_starts = now + (0 if audio_started else 0.15)
                             clock_base_pos = position
@@ -479,6 +485,10 @@ class Playback:
                     cutoff = seek
                     last_media = seek
                     last_video = None
+                    last_frame_time = now
+                    if buffering:
+                        buffering = False
+                        self.events.put(('buffering', False))
                     last_notice = -1.0
                     self.events.put(('seeked', seek))
 
@@ -491,6 +501,10 @@ class Playback:
                 _, current = pictures.popleft()
             if current is not None:
                 last_video = current
+                last_frame_time = now
+                if buffering:
+                    buffering = False
+                    self.events.put(('buffering', False))
                 self.show_frame(current)
                 if waiting_for_seek_frame:
                     waiting_for_seek_frame = False
@@ -499,6 +513,17 @@ class Playback:
                         clock_starts = now + 0.15
                         clock_base_pos = position
                         clock_base_time = clock_starts
+            elif (
+                not paused
+                and not end_of_input
+                and not waiting_for_seek_frame
+                and last_video is not None
+                and not pictures
+                and (now - last_frame_time) >= 1.35
+                and not buffering
+            ):
+                buffering = True
+                self.events.put(('buffering', True))
 
             # Opportunistically read ahead a few packets per cycle to smooth network jitter & update buffered bar.
             if not end_of_input and len(packet_queue) < 96 and (buffered_pos - position) < 12.0:
