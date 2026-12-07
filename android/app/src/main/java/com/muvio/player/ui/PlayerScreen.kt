@@ -10,6 +10,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,7 +79,8 @@ fun PlayerScreen(
     val activity = context as? Activity
     val window = activity?.window
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(false) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var gestureFeedback by remember { mutableStateOf<String?>(null) }
     var speed by remember { mutableFloatStateOf(1.0f) }
     var subtitleUri by remember { mutableStateOf<Uri?>(null) }
@@ -178,10 +182,14 @@ fun PlayerScreen(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = true
+                    controllerAutoShow = false
+                    controllerHideOnTouch = true
+                    controllerShowTimeoutMs = 4000
                     setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                         controlsVisible = visibility == View.VISIBLE
                     })
-                    controlsVisible = isControllerFullyVisible
+                    hideController()
+                    controlsVisible = false
                     val gestures = PlaybackTouchListener(this, window) { gestureFeedback = it }
                     setOnTouchListener(gestures)
                     addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -192,11 +200,14 @@ fun PlayerScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
-                }
+                }.also { playerViewRef = it }
             },
             modifier = Modifier.fillMaxSize(),
             update = { it.player = exoPlayer },
-            onRelease = { it.player = null },
+            onRelease = {
+                it.player = null
+                if (playerViewRef === it) playerViewRef = null
+            },
         )
 
         gestureFeedback?.let { feedback ->
@@ -209,70 +220,84 @@ fun PlayerScreen(
             }
         }
 
-        if (!landscape || controlsVisible) Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .displayCutoutPadding()
-                .background(Color(0x99090A0E))
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-                .align(Alignment.TopCenter),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            IconButton(onClick = finish) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = MuvioColors.Text)
-            }
-            Text(
-                text = media.title,
-                color = MuvioColors.Text,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Surface(
-                color = MuvioColors.Elevated,
-                shape = RoundedCornerShape(14.dp),
-                onClick = {
-                    val rates = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
-                    val next = rates[(rates.indexOfFirst { kotlin.math.abs(it - speed) < 0.02f } + 1) % rates.size]
-                    speed = next
-                    exoPlayer.playbackParameters = PlaybackParameters(next)
-                },
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .background(Color(0x99090A0E))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Default.Speed, contentDescription = "倍速", tint = MuvioColors.Accent)
-                    Text("${speed}x", color = MuvioColors.Text, fontSize = 12.sp)
+                IconButton(onClick = finish) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = MuvioColors.Text)
                 }
-            }
-            IconButton(onClick = { subPicker.launch(arrayOf("*/*")) }) {
-                Icon(
-                    Icons.Default.ClosedCaption,
-                    contentDescription = "外挂字幕",
-                    tint = if (subtitleUri != null) MuvioColors.Accent else MuvioColors.Text,
+                Text(
+                    text = media.title,
+                    color = MuvioColors.Text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            if (media.url.startsWith("http")) {
-                if (media.downloadKey.isBlank() && Uri.parse(media.url).scheme in setOf("http", "https")) {
-                    IconButton(onClick = { onDownload(media.title, media.url, media.referer) }) {
-                        Icon(Icons.Default.Download, contentDescription = "下载", tint = MuvioColors.Text)
+                Surface(
+                    color = MuvioColors.Elevated,
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        val rates = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
+                        val next = rates[(rates.indexOfFirst { kotlin.math.abs(it - speed) < 0.02f } + 1) % rates.size]
+                        speed = next
+                        exoPlayer.playbackParameters = PlaybackParameters(next)
+                        playerViewRef?.showController()
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Default.Speed, contentDescription = "倍速", tint = MuvioColors.Accent)
+                        Text("${speed}x", color = MuvioColors.Text, fontSize = 12.sp)
                     }
                 }
-            }
-            IconButton(onClick = {
-                activity?.requestedOrientation = if (landscape) {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                IconButton(onClick = {
+                    playerViewRef?.showController()
+                    subPicker.launch(arrayOf("*/*"))
+                }) {
+                    Icon(
+                        Icons.Default.ClosedCaption,
+                        contentDescription = "外挂字幕",
+                        tint = if (subtitleUri != null) MuvioColors.Accent else MuvioColors.Text,
+                    )
                 }
-            }) {
-                Icon(Icons.Default.ScreenRotation, contentDescription = "横竖屏切换", tint = MuvioColors.Text)
+                if (media.url.startsWith("http")) {
+                    if (media.downloadKey.isBlank() && Uri.parse(media.url).scheme in setOf("http", "https")) {
+                        IconButton(onClick = {
+                            playerViewRef?.showController()
+                            onDownload(media.title, media.url, media.referer)
+                        }) {
+                            Icon(Icons.Default.Download, contentDescription = "下载", tint = MuvioColors.Text)
+                        }
+                    }
+                }
+                IconButton(onClick = {
+                    playerViewRef?.showController()
+                    activity?.requestedOrientation = if (landscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                }) {
+                    Icon(Icons.Default.ScreenRotation, contentDescription = "横竖屏切换", tint = MuvioColors.Text)
+                }
             }
         }
     }
