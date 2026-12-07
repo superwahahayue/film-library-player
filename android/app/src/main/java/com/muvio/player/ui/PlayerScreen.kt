@@ -137,7 +137,8 @@ private data class SelectableTrack(
     val selected: Boolean,
 )
 
-@OptIn(UnstableApi::class, ExperimentalLayoutApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     media: PlayingMedia,

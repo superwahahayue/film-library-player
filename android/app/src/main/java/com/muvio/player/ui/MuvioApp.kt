@@ -1147,16 +1147,13 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                 }
             }
 
-            AnimatedVisibility(
+            FloatingToastOverlay(
                 visible = state.toast.isNotBlank(),
-                enter = fadeIn(),
-                exit = fadeOut(),
+                message = state.toast,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                MuvioToastPill(message = state.toast)
-            }
+            )
         }
     }
 }
@@ -2042,17 +2039,30 @@ private fun CastActionSheet(state: MuvioUiState, vm: MuvioViewModel) {
                 Spacer(Modifier.height(10.dp))
             }
 
-            AnimatedVisibility(
+            FloatingToastOverlay(
                 visible = state.toast.isNotBlank(),
-                enter = fadeIn(),
-                exit = fadeOut(),
+                message = state.toast,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                MuvioToastPill(message = state.toast)
-            }
+            )
         }
+    }
+}
+
+@Composable
+private fun FloatingToastOverlay(
+    visible: Boolean,
+    message: String,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        MuvioToastPill(message = message)
     }
 }
 
