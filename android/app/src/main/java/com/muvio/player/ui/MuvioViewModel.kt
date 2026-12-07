@@ -6,9 +6,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.muvio.player.data.AppStore
 import com.muvio.player.data.CatalogEngine
+import com.muvio.player.data.DlnaCaster
+import com.muvio.player.data.DlnaDevice
 import com.muvio.player.data.OfflineDownloads
 import com.muvio.player.data.VideoDownloader
 import com.muvio.player.model.DownloadRecord
+import com.muvio.player.model.FailoverOption
+import com.muvio.player.model.FavoriteRecord
 import com.muvio.player.model.FilmGroup
 import com.muvio.player.model.FilmItem
 import com.muvio.player.model.PlayingMedia
@@ -50,9 +54,15 @@ data class MuvioUiState(
     val repoPlugins: List<RepoPluginEntry> = emptyList(),
     val repoLoading: Boolean = false,
     val history: List<WatchRecord> = emptyList(),
+    val favorites: List<FavoriteRecord> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val downloads: List<DownloadRecord> = emptyList(),
     val playing: PlayingMedia? = null,
+    val autoFailoverBusy: Boolean = false,
+    val dlnaDevices: List<DlnaDevice> = emptyList(),
+    val dlnaScanning: Boolean = false,
+    val dlnaFeedback: String = "",
+    val castTarget: Pair<String, String>? = null,
     val toast: String = "",
     val toastSeq: Long = 0L,
 )
@@ -67,6 +77,7 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
         MuvioUiState(
             sources = store.loadSources(CatalogEngine.defaultSources()),
             history = store.loadHistory(),
+            favorites = store.loadFavorites(),
             searchHistory = store.loadSearchHistory(),
             downloads = legacyDownloads,
         )
@@ -76,6 +87,8 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var detailJob: Job? = null
     private var probeJob: Job? = null
+    private var failoverJob: Job? = null
+    private var dlnaJob: Job? = null
 
     private data class SpeedSample(
         val bytes: Long,
@@ -301,15 +314,164 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun favoriteKey(film: FilmItem): String =
+        if (film.code.isNotBlank()) "fav:code:${film.code}" else "fav:${film.source.url}|${film.id.ifBlank { CatalogEngine.titleKey(film.title) }}"
+
+    fun isFavorite(film: FilmItem): Boolean {
+        val key = favoriteKey(film)
+        return _state.value.favorites.any { it.key == key }
+    }
+
+    fun toggleFavorite(film: FilmItem, fallbackPoster: String = "") {
+        val key = favoriteKey(film)
+        val current = _state.value.favorites
+        val updated = if (current.any { it.key == key }) {
+            toast("已取消收藏 · ${film.title}")
+            current.filterNot { it.key == key }
+        } else {
+            val rec = FavoriteRecord(
+                key = key,
+                title = film.title,
+                filmId = film.id,
+                year = film.year,
+                category = film.category,
+                note = film.note,
+                description = film.description,
+                poster = film.poster.ifBlank { fallbackPoster },
+                code = film.code,
+                pageUrl = film.pageUrl,
+                source = film.source,
+            )
+            toast("已加入收藏 · ${film.title}")
+            (listOf(rec) + current.filterNot { it.key == key }).take(48)
+        }
+        store.saveFavorites(updated)
+        _state.update { it.copy(favorites = updated) }
+    }
+
+    fun openFavorite(fav: FavoriteRecord) {
+        val film = FilmItem(
+            source = fav.source,
+            id = fav.filmId,
+            title = fav.title,
+            year = fav.year,
+            category = fav.category,
+            note = fav.note,
+            description = fav.description,
+            poster = fav.poster,
+            code = fav.code,
+            pageUrl = fav.pageUrl,
+        )
+        val groupKey = if (fav.code.isNotBlank()) "code:${fav.code}" else "${CatalogEngine.titleKey(fav.title)}|${fav.year}"
+        selectGroup(FilmGroup(groupKey, listOf(film)))
+    }
+
+    fun removeFavorite(key: String) {
+        val updated = _state.value.favorites.filterNot { it.key == key }
+        store.saveFavorites(updated)
+        _state.update { it.copy(favorites = updated) }
+    }
+
+    fun clearFavorites() {
+        store.saveFavorites(emptyList())
+        _state.update { it.copy(favorites = emptyList()) }
+    }
+
+    fun openCastSheet(title: String, url: String) {
+        val clean = CatalogEngine.httpUrl(url)
+        if (clean.isEmpty()) {
+            toast("当前视频不支持在线投屏或直链复制")
+            return
+        }
+        _state.update { it.copy(castTarget = title to clean) }
+        scanDlnaDevices()
+    }
+
+    fun closeCastSheet() {
+        dlnaJob?.cancel()
+        _state.update { it.copy(castTarget = null, dlnaScanning = false) }
+    }
+
+    fun scanDlnaDevices() {
+        dlnaJob?.cancel()
+        _state.update { it.copy(dlnaScanning = true, dlnaFeedback = "正在扫描同一 Wi-Fi 下的电视/盒子…") }
+        dlnaJob = viewModelScope.launch(Dispatchers.IO) {
+            val found = runCatching { DlnaCaster.discover(1800L) }.getOrDefault(emptyList())
+            val msg = if (found.isEmpty()) {
+                "暂未发现 DLNA 设备，请确认与电视处于同一局域网并开启投屏"
+            } else {
+                "发现 ${found.size} 台可投屏设备"
+            }
+            _state.update { it.copy(dlnaScanning = false, dlnaDevices = found, dlnaFeedback = msg) }
+        }
+    }
+
+    fun castToDlna(device: DlnaDevice) {
+        val target = _state.value.castTarget ?: return
+        dlnaJob?.cancel()
+        _state.update { it.copy(dlnaScanning = true, dlnaFeedback = "正在投屏至 ${device.name}…") }
+        dlnaJob = viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching { DlnaCaster.cast(device, target.second, target.first) }
+            if (res.isSuccess) {
+                _state.update { it.copy(dlnaScanning = false, dlnaFeedback = "已投屏至 ${device.name}") }
+                toast("已发送投屏至 ${device.name}")
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "投屏失败"
+                _state.update { it.copy(dlnaScanning = false, dlnaFeedback = "投屏失败：$err") }
+                toast("投屏失败：$err")
+            }
+        }
+    }
+
+    private fun normalizeEpisodeTag(name: String): String =
+        name.trim().lowercase().replace(Regex("""[\s\-_第集话话回期]"""), "")
+
+    private fun matchEpisodeIndex(episodes: List<com.muvio.player.model.EpisodeItem>, targetName: String, fallbackIdx: Int): Int {
+        if (episodes.isEmpty()) return -1
+        val want = normalizeEpisodeTag(targetName)
+        if (want.isNotEmpty()) {
+            val exact = episodes.indexOfFirst { normalizeEpisodeTag(it.name) == want }
+            if (exact >= 0) return exact
+        }
+        return if (fallbackIdx in episodes.indices) fallbackIdx else 0
+    }
+
     fun playEpisode(film: FilmItem, lineIdx: Int, epIdx: Int) {
         val line = film.lines.getOrNull(lineIdx) ?: return
         val ep = line.episodes.getOrNull(epIdx) ?: return
+        failoverJob?.cancel()
         val title = if (line.episodes.size <= 1) film.title else "${film.title} · ${ep.name}"
         val referer = film.streamReferers[ep.url] ?: film.pageUrl
         val key = "${film.source.url}|${film.id}|${ep.name}"
         val savedPos = _state.value.history.firstOrNull { it.key == key }?.positionMs ?: 0L
+
+        val failoverLines = buildList {
+            film.lines.forEachIndexed { otherLineIdx, otherLine ->
+                if (otherLineIdx == lineIdx) return@forEachIndexed
+                val matchedIdx = matchEpisodeIndex(otherLine.episodes, ep.name, epIdx)
+                val otherEp = otherLine.episodes.getOrNull(matchedIdx) ?: return@forEachIndexed
+                if (otherEp.url == ep.url) return@forEachIndexed
+                add(
+                    FailoverOption(
+                        label = "${film.source.name} · ${otherLine.name}",
+                        url = otherEp.url,
+                        referer = film.streamReferers[otherEp.url] ?: film.pageUrl,
+                        episodes = otherLine.episodes,
+                        episodeIdx = matchedIdx,
+                        streamReferers = film.streamReferers,
+                        pageUrl = film.pageUrl,
+                        sourceUrl = film.source.url,
+                        filmId = film.id,
+                    )
+                )
+            }
+        }
+        val groupItems = _state.value.selectedGroup?.items.orEmpty()
+        val backups = groupItems.filter { it.source.url != film.source.url || it.id != film.id }.take(5)
+
         _state.update {
             it.copy(
+                autoFailoverBusy = false,
                 playing = PlayingMedia(
                     title = title,
                     url = ep.url,
@@ -324,12 +486,160 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
                     pageUrl = film.pageUrl,
                     sourceUrl = film.source.url,
                     filmId = film.id,
+                    targetEpisodeName = ep.name,
+                    failoverQueue = failoverLines,
+                    backupSources = backups,
                 )
             )
         }
     }
 
+    fun tryAutoFailover(failedPositionMs: Long, onExhausted: () -> Unit) {
+        val current = _state.value.playing ?: run {
+            onExhausted()
+            return
+        }
+        if (current.downloadKey.isNotBlank()) {
+            onExhausted()
+            return
+        }
+        val resumePos = failedPositionMs.coerceAtLeast(current.startPositionMs)
+        val nextImmediate = current.failoverQueue.firstOrNull()
+        if (nextImmediate != null) {
+            val epName = nextImmediate.episodes.getOrNull(nextImmediate.episodeIdx)?.name ?: current.targetEpisodeName
+            val nextTitle = if (nextImmediate.episodes.size <= 1) {
+                current.filmTitle.ifBlank { current.title }
+            } else {
+                "${current.filmTitle.ifBlank { current.title }} · $epName"
+            }
+            _state.update {
+                it.copy(
+                    autoFailoverBusy = false,
+                    playing = current.copy(
+                        title = nextTitle,
+                        url = nextImmediate.url,
+                        referer = nextImmediate.referer,
+                        startPositionMs = resumePos,
+                        episodes = nextImmediate.episodes,
+                        currentEpisodeIdx = nextImmediate.episodeIdx,
+                        streamReferers = nextImmediate.streamReferers,
+                        pageUrl = nextImmediate.pageUrl,
+                        sourceUrl = nextImmediate.sourceUrl,
+                        filmId = nextImmediate.filmId,
+                        failoverQueue = current.failoverQueue.drop(1),
+                    )
+                )
+            }
+            toast("原线路异常，已自动切换至 ${nextImmediate.label}")
+            return
+        }
+        if (current.backupSources.isEmpty()) {
+            onExhausted()
+            return
+        }
+        failoverJob?.cancel()
+        _state.update { it.copy(autoFailoverBusy = true) }
+        failoverJob = viewModelScope.launch(Dispatchers.IO) {
+            val remaining = current.backupSources.toMutableList()
+            while (remaining.isNotEmpty()) {
+                val candidate = remaining.removeAt(0)
+                val resolved = runCatching { CatalogEngine.resolveDetails(candidate) }.getOrNull() ?: continue
+                val opts = buildList {
+                    resolved.lines.forEach { line ->
+                        val mIdx = matchEpisodeIndex(line.episodes, current.targetEpisodeName, current.currentEpisodeIdx)
+                        val mEp = line.episodes.getOrNull(mIdx) ?: return@forEach
+                        if (mEp.url == current.url) return@forEach
+                        add(
+                            FailoverOption(
+                                label = "${resolved.source.name} · ${line.name}",
+                                url = mEp.url,
+                                referer = resolved.streamReferers[mEp.url] ?: resolved.pageUrl,
+                                episodes = line.episodes,
+                                episodeIdx = mIdx,
+                                streamReferers = resolved.streamReferers,
+                                pageUrl = resolved.pageUrl,
+                                sourceUrl = resolved.source.url,
+                                filmId = resolved.id,
+                            )
+                        )
+                    }
+                }
+                val first = opts.firstOrNull()
+                if (first != null) {
+                    val epName = first.episodes.getOrNull(first.episodeIdx)?.name ?: current.targetEpisodeName
+                    val nextTitle = if (first.episodes.size <= 1) {
+                        current.filmTitle.ifBlank { resolved.title }
+                    } else {
+                        "${current.filmTitle.ifBlank { resolved.title }} · $epName"
+                    }
+                    _state.update {
+                        it.copy(
+                            autoFailoverBusy = false,
+                            playing = current.copy(
+                                title = nextTitle,
+                                url = first.url,
+                                referer = first.referer,
+                                startPositionMs = resumePos,
+                                episodes = first.episodes,
+                                currentEpisodeIdx = first.episodeIdx,
+                                streamReferers = first.streamReferers,
+                                pageUrl = first.pageUrl,
+                                sourceUrl = first.sourceUrl,
+                                filmId = first.filmId,
+                                failoverQueue = opts.drop(1),
+                                backupSources = remaining.toList(),
+                            )
+                        )
+                    }
+                    toast("原片源异常，已自动切换至 ${first.label}")
+                    return@launch
+                }
+            }
+            _state.update { state ->
+                state.copy(
+                    autoFailoverBusy = false,
+                    playing = state.playing?.copy(backupSources = emptyList()),
+                )
+            }
+            onExhausted()
+        }
+    }
+
+    fun onPreloadedEpisodeTransition(newEpIdx: Int, prevDurationMs: Long) {
+        val current = _state.value.playing ?: return
+        val ep = current.episodes.getOrNull(newEpIdx) ?: return
+        if (prevDurationMs > 2000L) {
+            persistHistoryRecord(current, prevDurationMs, prevDurationMs)
+        }
+        val title = if (current.episodes.size <= 1) {
+            current.filmTitle.ifBlank { current.title }
+        } else {
+            "${current.filmTitle.ifBlank { current.title }} · ${ep.name}"
+        }
+        val referer = current.streamReferers[ep.url] ?: current.pageUrl.ifBlank { current.referer }
+        val key = if (current.sourceUrl.isNotBlank() && current.filmId.isNotBlank()) {
+            "${current.sourceUrl}|${current.filmId}|${ep.name}"
+        } else {
+            ep.url
+        }
+        _state.update {
+            it.copy(
+                playing = current.copy(
+                    title = title,
+                    url = ep.url,
+                    referer = referer,
+                    startPositionMs = 0L,
+                    historyKey = key,
+                    currentEpisodeIdx = newEpIdx,
+                    targetEpisodeName = ep.name,
+                )
+            )
+        }
+        toast("已无缝切换至 ${ep.name}")
+    }
+
     fun switchPlayingEpisode(epIdx: Int, prevPosMs: Long, prevDurMs: Long) {
+        failoverJob?.cancel()
         val current = _state.value.playing ?: return
         val ep = current.episodes.getOrNull(epIdx) ?: return
         persistHistoryRecord(current, prevPosMs, prevDurMs)
@@ -347,6 +657,7 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
         val savedPos = _state.value.history.firstOrNull { it.key == key }?.positionMs ?: 0L
         _state.update {
             it.copy(
+                autoFailoverBusy = false,
                 playing = current.copy(
                     title = title,
                     url = ep.url,
@@ -355,6 +666,7 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
                     historyKey = key,
                     downloadKey = "",
                     currentEpisodeIdx = epIdx,
+                    targetEpisodeName = ep.name,
                 )
             )
         }
@@ -408,11 +720,12 @@ class MuvioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closePlayer(positionMs: Long, durationMs: Long) {
+        failoverJob?.cancel()
         val current = _state.value.playing
         if (current != null) {
             persistHistoryRecord(current, positionMs, durationMs)
         }
-        _state.update { it.copy(playing = null) }
+        _state.update { it.copy(playing = null, autoFailoverBusy = false) }
     }
 
     fun playHistory(rec: WatchRecord) {

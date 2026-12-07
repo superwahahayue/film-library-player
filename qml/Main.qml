@@ -12,9 +12,11 @@ ApplicationWindow {
     visible: true
     width: Math.min(1300, Screen.desktopAvailableWidth - 44)
     height: Math.min(820, Screen.desktopAvailableHeight - 55)
-    minimumWidth: 880
-    minimumHeight: 590
-    flags: Qt.Window | Qt.FramelessWindowHint
+    minimumWidth: miniMode ? 320 : 880
+    minimumHeight: miniMode ? 180 : 590
+    flags: miniMode
+           ? (Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+           : (Qt.Window | Qt.FramelessWindowHint)
     color: Theme.canvas
     font.family: Theme.family
     font.pixelSize: 13
@@ -27,7 +29,14 @@ ApplicationWindow {
     palette.highlightedText: Theme.text
 
     readonly property bool theater: visibility === Window.FullScreen
+    property bool miniMode: false
+    readonly property bool compactPlayer: theater || miniMode
+    property rect normalBounds: Qt.rect(120, 80, 1200, 760)
     property bool wasMaximized: false
+    property int aspectMode: 0
+    readonly property var aspectLabels: ["适应", "铺满", "拉伸", "16:9", "4:3"]
+    property bool episodeDrawerOpen: false
+    property bool skipIntroDismissed: false
     property bool hudAwake: false
     property point hudPointer: Qt.point(-1, -1)
     property int previousVolume: 75
@@ -35,6 +44,41 @@ ApplicationWindow {
     property string hudBadgeText: ""
     property string hudBadgeIcon: ""
     property real opening: 0
+
+    function cycleAspectMode() {
+        aspectMode = (aspectMode + 1) % aspectLabels.length
+        showHud("aspect", "画面比例 · " + aspectLabels[aspectMode])
+    }
+
+    function toggleMiniMode() {
+        if (miniMode) {
+            miniMode = false
+            if (wasMaximized) {
+                showMaximized()
+            } else {
+                showNormal()
+                width = Math.max(880, normalBounds.width)
+                height = Math.max(590, normalBounds.height)
+                x = normalBounds.x
+                y = normalBounds.y
+            }
+            syncHudForMedia()
+        } else {
+            if (theater) showNormal()
+            wasMaximized = visibility === Window.Maximized
+            if (!wasMaximized) {
+                normalBounds = Qt.rect(x, y, width, height)
+            }
+            showNormal()
+            miniMode = true
+            width = 440
+            height = 248
+            x = Math.max(20, Screen.desktopAvailableWidth - width - 28)
+            y = Math.max(20, Screen.desktopAvailableHeight - height - 36)
+            wakeHud()
+            showHud("pip", "置顶小窗播放")
+        }
+    }
 
     function showHud(icon, label) {
         hudBadgeIcon = icon
@@ -57,6 +101,9 @@ ApplicationWindow {
     }
 
     function toggleTheater() {
+        if (miniMode) {
+            toggleMiniMode()
+        }
         if (theater) {
             if (wasMaximized) showMaximized()
             else showNormal()
@@ -116,14 +163,53 @@ ApplicationWindow {
     Connections {
         target: library
         function onNotice(message) { window.toastText = message; toastTimer.restart() }
-        function onMediaChanged() { window.syncHudForMedia() }
+        function onMediaChanged() {
+            window.syncHudForMedia()
+            if (library.media.state === "loading" || library.media.state === "idle") {
+                window.skipIntroDismissed = false
+                if (library.media.state === "idle") window.episodeDrawerOpen = false
+            }
+        }
     }
 
-    Shortcut { sequence: "Ctrl+K"; enabled: !window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened; onActivated: searchField.forceActiveFocus() }
+    Shortcut { sequence: "Ctrl+K"; enabled: !window.compactPlayer && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened && !dlnaDialog.opened; onActivated: searchField.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+O"; onActivated: fileDialog.open() }
     Shortcut { sequence: "Ctrl+L"; onActivated: linkDialog.open() }
     Shortcut { sequence: "F11"; onActivated: window.toggleTheater() }
-    Shortcut { sequence: "Esc"; enabled: window.theater && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened; onActivated: window.toggleTheater() }
+    Shortcut {
+        sequence: "Esc"
+        enabled: (window.episodeDrawerOpen || window.theater || window.miniMode) && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened && !dlnaDialog.opened
+        onActivated: {
+            if (window.episodeDrawerOpen) window.episodeDrawerOpen = false
+            else if (window.miniMode) window.toggleMiniMode()
+            else window.toggleTheater()
+        }
+    }
+    Shortcut {
+        sequence: "P"
+        enabled: !searchField.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened && !dlnaDialog.opened
+        onActivated: window.toggleMiniMode()
+    }
+    Shortcut {
+        sequence: "A"
+        enabled: !searchField.activeFocus && ["playing", "paused"].includes(library.media.state)
+        onActivated: window.cycleAspectMode()
+    }
+    Shortcut {
+        sequence: "S"
+        enabled: !searchField.activeFocus && ["playing", "paused"].includes(library.media.state) && library.media.duration > 120
+        onActivated: { library.seekBy(85); window.skipIntroDismissed = true; window.showHud("next", "已跳过片头 +85s") }
+    }
+    Shortcut {
+        sequence: "["
+        enabled: !searchField.activeFocus && ["playing", "paused"].includes(library.media.state)
+        onActivated: library.adjustSubtitleOffset(-0.5)
+    }
+    Shortcut {
+        sequence: "]"
+        enabled: !searchField.activeFocus && ["playing", "paused"].includes(library.media.state)
+        onActivated: library.adjustSubtitleOffset(0.5)
+    }
     Shortcut {
         sequence: "Space"
         enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
@@ -151,9 +237,9 @@ ApplicationWindow {
         enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
                  && ["playing", "paused"].includes(library.media.state)
         onActivated: {
-            const nextVol = Math.min(100, library.volume + 5)
+            const nextVol = Math.min(200, library.volume + 5)
             library.setVolume(nextVol)
-            window.showHud(nextVol > 0 ? "volume" : "mute", "音量 " + nextVol + "%")
+            window.showHud(nextVol > 0 ? "volume" : "mute", (nextVol > 100 ? "音量增益 " : "音量 ") + nextVol + "%")
         }
     }
     Shortcut {
@@ -197,6 +283,7 @@ ApplicationWindow {
     LinkDialog { id: linkDialog; parent: Overlay.overlay }
     SubtitleDialog { id: subtitleDialog; parent: Overlay.overlay }
     DownloadDialog { id: downloadDialog; parent: Overlay.overlay }
+    DlnaDialog { id: dlnaDialog; parent: Overlay.overlay }
 
     ColumnLayout {
         anchors.fill: parent
@@ -204,7 +291,7 @@ ApplicationWindow {
 
         Rectangle {
             id: topBar
-            visible: !window.theater
+            visible: !window.compactPlayer
             Layout.fillWidth: true
             Layout.preferredHeight: 52
             color: Theme.canvas
@@ -300,17 +387,17 @@ ApplicationWindow {
             id: workspace
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.leftMargin: window.theater ? 0 : 12
-            Layout.rightMargin: window.theater ? 0 : 16
-            Layout.topMargin: window.theater ? 0 : 2
-            Layout.bottomMargin: window.theater ? 0 : 16
-            spacing: window.theater ? 0 : 12
+            Layout.leftMargin: window.compactPlayer ? 0 : 12
+            Layout.rightMargin: window.compactPlayer ? 0 : 16
+            Layout.topMargin: window.compactPlayer ? 0 : 2
+            Layout.bottomMargin: window.compactPlayer ? 0 : 16
+            spacing: window.compactPlayer ? 0 : 12
             opacity: window.opening
             transform: Translate { y: 10 * (1 - window.opening) }
 
             Rectangle {
                 id: sidebar
-                visible: !window.theater
+                visible: !window.compactPlayer
                 Layout.fillHeight: true
                 Layout.preferredWidth: window.width < 1050 ? 286 : 322
                 color: Theme.rail
@@ -566,10 +653,81 @@ ApplicationWindow {
                             objectName: "recentPanel"
                             anchors.fill: parent
                             spacing: 8
-                            visible: searchResults.count === 0 && !library.searchState.searched && !library.searchState.busy && library.recentItems.length > 0
+                            visible: searchResults.count === 0 && !library.searchState.searched && !library.searchState.busy
+                                     && (library.recentItems.length > 0 || library.favoriteItems.length > 0)
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                visible: library.favoriteItems.length > 0
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 4
+                                    Text { text: "我的收藏 · 追番"; color: Theme.accent; font.family: Theme.family; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                    Item { Layout.fillWidth: true }
+                                    MotionButton {
+                                        touch: 24; text: "清空"; appearance: "quiet"
+                                        onClicked: library.clearFavorites()
+                                    }
+                                }
+                                ListView {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.min(library.recentItems.length > 0 ? 186 : 360, contentHeight)
+                                    model: library.favoriteItems
+                                    spacing: 4
+                                    clip: true
+                                    ScrollBar.vertical: SlimScrollBar {}
+                                    delegate: ItemDelegate {
+                                        id: favRow
+                                        required property var modelData
+                                        width: ListView.view.width - 8
+                                        implicitHeight: 46
+                                        padding: 8
+                                        hoverEnabled: true
+                                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                        onClicked: library.openFavorite(modelData.key)
+                                        background: Rectangle {
+                                            radius: Theme.radiusSm
+                                            color: favRow.hovered ? Theme.panel : "transparent"
+                                            Behavior on color { ColorAnimation { duration: Theme.quick } }
+                                        }
+                                        contentItem: RowLayout {
+                                            spacing: 8
+                                            Rectangle {
+                                                Layout.preferredWidth: 26; Layout.preferredHeight: 26; radius: 13
+                                                color: Theme.accentSoft
+                                                Glyph { anchors.centerIn: parent; width: 13; height: 13; name: "starFill"; ink: Theme.accent }
+                                            }
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 1
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: favRow.modelData.title
+                                                    color: Theme.text; font.family: Theme.family; font.pixelSize: 12; font.weight: Font.Medium; elide: Text.ElideRight
+                                                    textFormat: Text.PlainText
+                                                }
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: [favRow.modelData.code, favRow.modelData.note].filter(Boolean).join(" · ")
+                                                    color: Theme.subdued; font.family: Theme.family; font.pixelSize: 10; elide: Text.ElideRight
+                                                    textFormat: Text.PlainText
+                                                }
+                                            }
+                                            MotionButton {
+                                                visible: favRow.hovered
+                                                touch: 22; appearance: "quiet"; iconName: "close"; hint: "取消收藏"
+                                                onClicked: library.removeFavorite(favRow.modelData.key)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             RowLayout {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 4
+                                visible: library.recentItems.length > 0
                                 Text { text: "最近观看"; color: Theme.muted; font.family: Theme.family; font.pixelSize: 12; font.weight: Font.Medium }
                                 Item { Layout.fillWidth: true }
                                 MotionButton {
@@ -582,6 +740,7 @@ ApplicationWindow {
                             ListView {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
+                                visible: library.recentItems.length > 0
                                 model: library.recentItems
                                 spacing: 5
                                 clip: true
@@ -698,7 +857,7 @@ ApplicationWindow {
             ColumnLayout {
                 Layout.fillHeight: true
                 Layout.fillWidth: true
-                spacing: window.theater ? 0 : 12
+                spacing: window.compactPlayer ? 0 : 12
 
                 Item {
                     id: stage
@@ -712,13 +871,13 @@ ApplicationWindow {
                     Rectangle {
                         anchors.fill: parent
                         color: Theme.dark
-                        radius: window.theater ? 0 : Theme.radiusLg
+                        radius: window.compactPlayer ? 0 : Theme.radiusLg
                     }
 
                     Item {
                         id: stageMedia
                         anchors.fill: parent
-                        layer.enabled: !window.theater
+                        layer.enabled: !window.compactPlayer
                         layer.smooth: true
                         layer.effect: MultiEffect {
                             maskEnabled: true
@@ -745,16 +904,27 @@ ApplicationWindow {
                             }
                             Behavior on opacity { NumberAnimation { duration: 295 } }
                         }
-                        Image {
-                            objectName: "videoFrame"
-                            anchors.fill: parent
-                            source: library.frameUrl
-                            cache: false
-                            retainWhileLoading: true
-                            fillMode: Image.PreserveAspectFit
-                            opacity: stage.playbackVisible ? 1 : 0
-                            visible: opacity > 0
-                            Behavior on opacity { NumberAnimation { duration: 250 } }
+                        Item {
+                            id: aspectViewport
+                            readonly property real targetRatio: window.aspectMode === 3 ? (16.0 / 9.0)
+                                                                : window.aspectMode === 4 ? (4.0 / 3.0) : 0
+                            width: targetRatio > 0 ? Math.min(parent.width, parent.height * targetRatio) : parent.width
+                            height: targetRatio > 0 ? Math.min(parent.height, parent.width / targetRatio) : parent.height
+                            anchors.centerIn: parent
+                            clip: true
+                            Image {
+                                objectName: "videoFrame"
+                                anchors.fill: parent
+                                source: library.frameUrl
+                                cache: false
+                                retainWhileLoading: true
+                                fillMode: window.aspectMode === 1 ? Image.PreserveAspectCrop
+                                          : (window.aspectMode === 2 || window.aspectMode === 3 || window.aspectMode === 4) ? Image.Stretch
+                                          : Image.PreserveAspectFit
+                                opacity: stage.playbackVisible ? 1 : 0
+                                visible: opacity > 0
+                                Behavior on opacity { NumberAnimation { duration: 250 } }
+                            }
                         }
                         Rectangle {
                             anchors.left: parent.left
@@ -807,7 +977,7 @@ ApplicationWindow {
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             font.family: Theme.family
-                            font.pixelSize: window.theater ? 27 : 20
+                            font.pixelSize: Math.round((window.theater ? 27 : window.miniMode ? 14 : 20) * (library.subtitles.fontScale || 1.0))
                             font.weight: Font.Medium
                         }
                     }
@@ -847,19 +1017,37 @@ ApplicationWindow {
                         }
                     }
                     MouseArea {
+                        property point downAt: Qt.point(0, 0)
+                        property bool draggedMini: false
                         anchors.fill: parent
                         acceptedButtons: Qt.LeftButton
-                        enabled: ["playing", "paused", "ended"].includes(library.media.state)
-                        onClicked: singleClickTimer.restart()
+                        enabled: window.miniMode || ["playing", "paused", "ended"].includes(library.media.state)
+                        onPressed: mouse => {
+                            downAt = Qt.point(mouse.x, mouse.y)
+                            draggedMini = false
+                        }
+                        onPositionChanged: mouse => {
+                            if (window.miniMode && pressed && !draggedMini
+                                    && Math.abs(mouse.x - downAt.x) + Math.abs(mouse.y - downAt.y) > 5) {
+                                draggedMini = true
+                                singleClickTimer.stop()
+                                library.moveWindow()
+                            }
+                        }
+                        onClicked: {
+                            if (!draggedMini && ["playing", "paused", "ended"].includes(library.media.state))
+                                singleClickTimer.restart()
+                        }
                         onDoubleClicked: {
                             singleClickTimer.stop()
-                            window.toggleTheater()
+                            if (window.miniMode) window.toggleMiniMode()
+                            else window.toggleTheater()
                         }
                         onWheel: wheel => {
                             const delta = wheel.angleDelta.y > 0 ? 5 : -5
-                            const nextVol = Math.max(0, Math.min(100, library.volume + delta))
+                            const nextVol = Math.max(0, Math.min(200, library.volume + delta))
                             library.setVolume(nextVol)
-                            window.showHud(nextVol > 0 ? "volume" : "mute", "音量 " + nextVol + "%")
+                            window.showHud(nextVol > 0 ? "volume" : "mute", (nextVol > 100 ? "音量增益 " : "音量 ") + nextVol + "%")
                         }
                     }
                     HoverHandler {
@@ -1039,13 +1227,26 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.alignment: Qt.AlignTop
                                     spacing: 8
-                                    Text {
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        text: library.selection.title
-                                        color: Theme.text
-                                        font.family: Theme.family; font.pixelSize: 22; font.weight: Font.DemiBold
-                                        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-                                        textFormat: Text.PlainText
+                                        spacing: 8
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: library.selection.title
+                                            color: Theme.text
+                                            font.family: Theme.family; font.pixelSize: 22; font.weight: Font.DemiBold
+                                            wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                                            textFormat: Text.PlainText
+                                        }
+                                        MotionButton {
+                                            objectName: "favoriteFilmButton"
+                                            touch: 34
+                                            iconName: library.selection.isFavorite ? "starFill" : "star"
+                                            text: library.selection.isFavorite ? "已收藏" : "收藏"
+                                            appearance: library.selection.isFavorite ? "primary" : "quiet"
+                                            hint: library.selection.isFavorite ? "从追番/收藏列表中移除" : "加入我的收藏"
+                                            onClicked: library.toggleFavorite()
+                                        }
                                     }
                                     Flow {
                                         Layout.fillWidth: true
@@ -1261,6 +1462,13 @@ ApplicationWindow {
                                     }
                                 }
                                 MotionButton {
+                                    visible: !filmPreviewCard.batchDownloadMode && !!library.selection.canCast && !library.selection.pending
+                                    touch: 38
+                                    text: "投屏"; iconName: "cast"; appearance: "quiet"
+                                    hint: "DLNA 投屏到电视或复制视频流直链"
+                                    onClicked: dlnaDialog.open()
+                                }
+                                MotionButton {
                                     visible: !filmPreviewCard.batchDownloadMode && !!library.selection.pageUrl && !library.selection.pending
                                     touch: 38
                                     text: "来源网页"; iconName: "link"; appearance: "quiet"
@@ -1306,14 +1514,103 @@ ApplicationWindow {
                     }
 
                     Rectangle {
+                        id: skipIntroPill
+                        objectName: "skipIntroPill"
+                        readonly property bool shouldShow: ["playing", "paused"].includes(library.media.state)
+                                                           && !window.miniMode && !window.skipIntroDismissed
+                                                           && library.media.duration >= 600
+                                                           && library.position >= 3 && library.position <= 95
+                        anchors.left: parent.left
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: window.theater ? 22 : 16
+                        anchors.bottomMargin: (controls.visible ? controls.height + (window.theater ? 30 : 22) : 20)
+                        height: 34
+                        width: skipIntroRow.implicitWidth + 20
+                        radius: 17
+                        color: "#d9161922"
+                        border.color: Theme.lineAccent
+                        opacity: shouldShow ? 1 : 0
+                        visible: opacity > 0
+                        z: 3
+                        Behavior on opacity { NumberAnimation { duration: Theme.quick } }
+                        RowLayout {
+                            id: skipIntroRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            MotionButton {
+                                touch: 28; text: "跳过片头 +85s"; iconName: "next"; appearance: "primary"
+                                onClicked: {
+                                    library.seekBy(85)
+                                    window.skipIntroDismissed = true
+                                    window.showHud("next", "已跳过片头 +85s")
+                                }
+                            }
+                            MotionButton {
+                                touch: 24; iconName: "close"; appearance: "quiet"; hint: "隐藏"
+                                onClicked: window.skipIntroDismissed = true
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        id: nextUpCard
+                        objectName: "nextUpCard"
+                        readonly property int remainSec: Math.max(0, Math.ceil((library.media.duration || 0) - library.position))
+                        readonly property bool shouldShow: library.media.state === "playing"
+                                                           && !window.miniMode
+                                                           && !!library.media.hasNextEpisode
+                                                           && !!library.media.autoNext
+                                                           && library.media.duration > 30
+                                                           && remainSec > 0 && remainSec <= 12
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.rightMargin: window.theater ? 22 : 16
+                        anchors.bottomMargin: (controls.visible ? controls.height + (window.theater ? 30 : 22) : 20)
+                        width: Math.min(300, parent.width - 32)
+                        implicitHeight: nextUpCol.implicitHeight + 22
+                        radius: Theme.radiusMd
+                        color: "#e6151821"
+                        border.color: Theme.lineAccent
+                        opacity: shouldShow ? 1 : 0
+                        visible: opacity > 0
+                        z: 3
+                        Behavior on opacity { NumberAnimation { duration: Theme.reveal } }
+                        ColumnLayout {
+                            id: nextUpCol
+                            anchors.fill: parent
+                            anchors.margins: 11
+                            spacing: 7
+                            Text {
+                                Layout.fillWidth: true
+                                text: nextUpCard.remainSec + " 秒后自动连播 · " + (library.media.nextEpisodeName || "下一集")
+                                color: Theme.text; font.family: Theme.family; font.pixelSize: 12; font.weight: Font.DemiBold
+                                elide: Text.ElideRight; textFormat: Text.PlainText
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                MotionButton {
+                                    touch: 28; text: "立即下一集"; iconName: "next"; appearance: "primary"
+                                    onClicked: library.playNextEpisode()
+                                }
+                                MotionButton {
+                                    touch: 28; text: "取消连播"; appearance: "quiet"
+                                    onClicked: library.setAutoNextEnabled(false)
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                        }
+                    }
+
+                    Rectangle {
                         id: controls
                         objectName: "playerControls"
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
-                        anchors.margins: window.theater ? 20 : 14
-                        height: 68
-                        radius: 20
+                        anchors.margins: window.theater ? 20 : window.miniMode ? 8 : 14
+                        height: window.miniMode ? 56 : 68
+                        radius: window.miniMode ? 14 : 20
                         color: Theme.glass
                         border.color: Theme.line
                         opacity: ["playing", "paused", "ended"].includes(library.media.state)
@@ -1333,16 +1630,17 @@ ApplicationWindow {
                             anchors.fill: parent
                             anchors.leftMargin: 10
                             anchors.rightMargin: 10
-                            anchors.topMargin: 6
-                            anchors.bottomMargin: 8
-                            spacing: 4
+                            anchors.topMargin: window.miniMode ? 4 : 6
+                            anchors.bottomMargin: window.miniMode ? 6 : 8
+                            spacing: window.miniMode ? 2 : 4
                             MotionSlider {
                                 id: progress
                                 objectName: "progressSlider"
                                 property real requestedPosition: -1
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 16
+                                Layout.preferredHeight: window.miniMode ? 12 : 16
                                 from: 0; to: Math.max(1, library.media.duration)
+                                bufferedRatio: library.media.duration > 0 ? Math.min(1, library.bufferedPosition / library.media.duration) : 0
                                 enabled: library.media.duration > 0 && library.media.state !== "ended"
                                 Accessible.name: "播放进度"
                                 onMoved: {
@@ -1386,33 +1684,69 @@ ApplicationWindow {
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 6
+                                spacing: 5
+                                MotionButton {
+                                    visible: !window.miniMode && !!library.media.hasPrevEpisode
+                                    touch: 30; iconName: "prev"; appearance: "quiet"; hint: "上一集"
+                                    onClicked: library.playPrevEpisode()
+                                }
                                 MotionButton {
                                     objectName: "pauseButton"
-                                    touch: 34
+                                    touch: window.miniMode ? 28 : 34
                                     iconName: library.media.state === "ended" ? "replay" : library.media.state === "paused" ? "play" : "pause"
                                     hint: library.media.state === "ended" ? "重播" : library.media.state === "paused" ? "继续" : "暂停"
                                     appearance: "primary"
                                     onClicked: library.togglePause()
                                 }
-                                MotionButton { touch: 32; iconName: "stop"; appearance: "quiet"; hint: "停止播放"; onClicked: library.stopPlayback() }
+                                MotionButton {
+                                    visible: !!library.media.hasNextEpisode
+                                    touch: window.miniMode ? 28 : 30; iconName: "next"; appearance: "quiet"; hint: "下一集"
+                                    onClicked: library.playNextEpisode()
+                                }
+                                MotionButton {
+                                    visible: !window.miniMode
+                                    touch: 30; iconName: "stop"; appearance: "quiet"; hint: "停止播放"; onClicked: library.stopPlayback()
+                                }
                                 Text {
                                     Layout.leftMargin: 2
-                                    Layout.minimumWidth: 96
+                                    Layout.minimumWidth: window.miniMode ? 72 : 94
                                     text: window.timeText(progress.pressed ? progress.value : library.position) + " / " + (library.media.duration ? window.timeText(library.media.duration) : "--:--")
                                     color: Theme.muted
                                     font.family: Theme.monoFamily
                                     font.pixelSize: 11
                                 }
+                                Rectangle {
+                                    visible: !window.miniMode && !!library.media.hwaccel
+                                    Layout.preferredHeight: 18
+                                    Layout.preferredWidth: hwTag.implicitWidth + 10
+                                    radius: 9
+                                    color: Theme.okSoft
+                                    Text {
+                                        id: hwTag
+                                        anchors.centerIn: parent
+                                        text: "GPU"
+                                        color: Theme.ok
+                                        font.family: Theme.monoFamily; font.pixelSize: 10; font.weight: Font.DemiBold
+                                    }
+                                }
                                 Text {
-                                    Layout.fillWidth: true; Layout.leftMargin: 6
+                                    Layout.fillWidth: true; Layout.leftMargin: 4
                                     text: library.media.message || library.media.title
                                     color: library.media.message ? Theme.danger : Theme.text
                                     font.family: Theme.family; font.pixelSize: 12; elide: Text.ElideRight
                                 }
                                 MotionButton {
-                                    touch: 32; appearance: "quiet"; iconName: library.volume ? "volume" : "mute"
-                                    hint: library.volume ? "静音" : "恢复音量"
+                                    visible: !window.miniMode && (library.media.episodes || []).length > 1
+                                    touch: 30; text: "选集"; iconName: "list"; appearance: "quiet"
+                                    activeDot: window.episodeDrawerOpen
+                                    hint: "在播放器内切换剧集"
+                                    onClicked: window.episodeDrawerOpen = !window.episodeDrawerOpen
+                                }
+                                MotionButton {
+                                    visible: !window.miniMode
+                                    touch: 30; appearance: "quiet"; iconName: library.volume ? "volume" : "mute"
+                                    hint: library.volume > 100 ? ("音量增益 " + library.volume + "%（点击静音）") : (library.volume ? "静音" : "恢复音量")
+                                    activeDot: library.volume > 100
                                     onClicked: {
                                         if (library.volume) { window.previousVolume = library.volume; library.setVolume(0) }
                                         else library.setVolume(window.previousVolume)
@@ -1420,14 +1754,16 @@ ApplicationWindow {
                                 }
                                 MotionSlider {
                                     id: volumeSlider
-                                    Layout.preferredWidth: 74; from: 0; to: 100; value: library.volume
-                                    Accessible.name: "音量"
+                                    visible: !window.miniMode
+                                    Layout.preferredWidth: 74; from: 0; to: 200; value: library.volume
+                                    Accessible.name: "音量（最高 200% 增益）"
                                     onMoved: { library.setVolume(Math.round(value)); window.wakeHud() }
                                     onPressedChanged: if (!pressed) window.syncHudForMedia()
                                 }
                                 MotionButton {
                                     objectName: "speedButton"
-                                    touch: 32
+                                    visible: !window.miniMode
+                                    touch: 30
                                     text: Number(library.media.rate).toFixed(library.media.rate === 1 || library.media.rate === 2 ? 1 : 2).replace(/0$/, "") + "x"
                                     hint: "播放倍速（点击切换 0.75x - 2.0x）"
                                     appearance: "quiet"
@@ -1441,26 +1777,132 @@ ApplicationWindow {
                                     }
                                 }
                                 MotionButton {
+                                    visible: !window.miniMode
+                                    touch: 30; iconName: "aspect"; appearance: "quiet"
+                                    activeDot: window.aspectMode !== 0
+                                    hint: "画面比例：" + window.aspectLabels[window.aspectMode] + " (A)"
+                                    onClicked: window.cycleAspectMode()
+                                }
+                                MotionButton {
+                                    visible: !window.miniMode && !!library.media.canCast
+                                    touch: 30; iconName: "cast"; appearance: "quiet"
+                                    hint: "DLNA 投屏到电视或复制流直链"
+                                    onClicked: dlnaDialog.open()
+                                }
+                                MotionButton {
                                     objectName: "downloadPlayingButton"
-                                    touch: 32; iconName: "download"
+                                    visible: !window.miniMode && !!library.media.canDownload
+                                    touch: 30; iconName: "download"
                                     hint: "下载当前播放视频到本地"
                                     appearance: "quiet"
-                                    visible: library.media.canDownload
                                     onClicked: library.downloadPlaying()
                                 }
                                 MotionButton {
                                     objectName: "subtitleButton"
-                                    touch: 32; iconName: "captions"
-                                    hint: library.subtitles.active ? "本地中文字幕（已开启）" : "本地中文字幕"
+                                    visible: !window.miniMode
+                                    touch: 30; iconName: "captions"
+                                    hint: library.subtitles.active ? "字幕与音轨（已开启）" : "字幕与音轨设置"
                                     appearance: "quiet"
                                     activeDot: library.subtitles.active
                                     onClicked: subtitleDialog.open()
                                 }
                                 MotionButton {
+                                    objectName: "pipButton"
+                                    touch: window.miniMode ? 28 : 30; iconName: "pip"; appearance: "quiet"
+                                    activeDot: window.miniMode
+                                    hint: window.miniMode ? "退出置顶小窗 (P)" : "置顶小窗播放 (P)"
+                                    onClicked: window.toggleMiniMode()
+                                }
+                                MotionButton {
                                     objectName: "fullscreenButton"
-                                    touch: 32; appearance: "quiet"; iconName: window.theater ? "exitFull" : "fullscreen"
+                                    visible: !window.miniMode
+                                    touch: 30; appearance: "quiet"; iconName: window.theater ? "exitFull" : "fullscreen"
                                     hint: window.theater ? "退出全屏" : "全屏（F11）"
                                     onClicked: window.toggleTheater()
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        id: inPlayerEpisodeDrawer
+                        objectName: "inPlayerEpisodeDrawer"
+                        readonly property bool active: window.episodeDrawerOpen && (library.media.episodes || []).length > 1 && !window.miniMode
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.right: parent.right
+                        width: Math.min(260, parent.width * 0.45)
+                        color: "#eb151821"
+                        border.color: Theme.lineStrong
+                        opacity: active ? 1 : 0
+                        visible: opacity > 0
+                        z: 4
+                        Behavior on opacity { NumberAnimation { duration: Theme.quick } }
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 14
+                            spacing: 10
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "选集 (" + ((library.media.episodeIndex || 0) + 1) + "/" + (library.media.episodes || []).length + ")"
+                                    color: Theme.text; font.family: Theme.family; font.pixelSize: 14; font.weight: Font.DemiBold
+                                }
+                                MotionButton {
+                                    touch: 26; text: library.media.autoNext ? "连播:开" : "连播:关"; appearance: "quiet"
+                                    onClicked: library.setAutoNextEnabled(!library.media.autoNext)
+                                }
+                                MotionButton {
+                                    touch: 26; iconName: "close"; appearance: "quiet"
+                                    onClicked: window.episodeDrawerOpen = false
+                                }
+                            }
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 5
+                                model: library.media.episodes || []
+                                ScrollBar.vertical: SlimScrollBar {}
+                                delegate: Rectangle {
+                                    required property string modelData
+                                    required property int index
+                                    readonly property bool isCurrent: index === library.media.episodeIndex
+                                    width: ListView.view.width - 6
+                                    height: 36
+                                    radius: Theme.radiusSm
+                                    color: isCurrent ? Theme.accentSoft : epDrawerMouse.containsMouse ? Theme.hovered : Theme.elevated
+                                    border.width: isCurrent ? 1 : 0
+                                    border.color: Theme.lineAccent
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 12
+                                        anchors.rightMargin: 10
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: modelData
+                                            color: isCurrent ? Theme.accent : Theme.text
+                                            font.family: Theme.family; font.pixelSize: 12
+                                            font.weight: isCurrent ? Font.DemiBold : Font.Normal
+                                            elide: Text.ElideRight; textFormat: Text.PlainText
+                                        }
+                                        Text {
+                                            visible: isCurrent
+                                            text: "播放中"
+                                            color: Theme.accent; font.family: Theme.family; font.pixelSize: 10; font.weight: Font.DemiBold
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: epDrawerMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            window.episodeDrawerOpen = false
+                                            if (!isCurrent) library.playRouteEpisode(index)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1470,12 +1912,12 @@ ApplicationWindow {
                         objectName: "closeVideoButton"
                         anchors.top: parent.top
                         anchors.right: parent.right
-                        anchors.margins: window.theater ? 18 : 14
-                        touch: 34
+                        anchors.margins: window.theater ? 18 : window.miniMode ? 8 : 14
+                        touch: window.miniMode ? 28 : 34
                         iconName: "close"
-                        text: library.media.state === "idle" ? "关闭详情" : "关闭视频"
+                        text: window.miniMode ? "" : (library.media.state === "idle" ? "关闭详情" : "关闭视频")
                         hint: library.media.state === "idle" ? "清空当前影片详情" : "停止播放并清空画面"
-                        enabled: stage.hasContent && (window.hudAwake || library.media.state !== "playing")
+                        enabled: !window.episodeDrawerOpen && stage.hasContent && (window.hudAwake || library.media.state !== "playing")
                         opacity: enabled ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: Theme.quick } }
@@ -1488,13 +1930,14 @@ ApplicationWindow {
                         }
                         onClicked: {
                             library.closeVideo()
-                            if (window.theater) window.toggleTheater()
+                            if (window.miniMode) window.toggleMiniMode()
+                            else if (window.theater) window.toggleTheater()
                         }
                     }
 
                     Rectangle {
                         anchors.fill: parent
-                        visible: !window.theater
+                        visible: !window.compactPlayer
                         color: "transparent"
                         radius: Theme.radiusLg
                         border.color: Theme.line
@@ -1506,7 +1949,7 @@ ApplicationWindow {
                     id: filmTools
                     objectName: "filmTools"
                     Layout.fillWidth: true
-                    active: !window.theater && library.selection.key.length > 0 && library.media.state !== "idle"
+                    active: !window.compactPlayer && library.selection.key.length > 0 && library.media.state !== "idle"
                     visible: active
                     sourceComponent: Component {
                         Rectangle {
@@ -1527,9 +1970,16 @@ ApplicationWindow {
                                         text: library.selection.title; elide: Text.ElideRight
                                         color: Theme.text; font.family: Theme.family; font.pixelSize: 16; font.weight: Font.DemiBold
                                     }
+                                    MotionButton {
+                                        touch: 28
+                                        iconName: library.selection.isFavorite ? "starFill" : "star"
+                                        text: library.selection.isFavorite ? "已收藏" : "收藏"
+                                        appearance: "quiet"
+                                        onClicked: library.toggleFavorite()
+                                    }
                                     SpinRing { Layout.preferredWidth: 16; Layout.preferredHeight: 16; running: library.selection.pending }
                                     Text {
-                                        Layout.maximumWidth: rack.width * .5
+                                        Layout.maximumWidth: rack.width * .42
                                         text: library.selection.pending ? "正在获取播放线路…" : library.selection.status || library.selection.meta
                                         elide: Text.ElideRight; color: library.selection.status ? Theme.danger : Theme.muted; font.family: Theme.family; font.pixelSize: 11
                                     }
@@ -1572,6 +2022,12 @@ ApplicationWindow {
                                         hint: "下载当前选中剧集为本地 MP4"
                                         enabled: library.selection.episodeIndex >= 0
                                         onClicked: library.downloadSelection()
+                                    }
+                                    MotionButton {
+                                        touch: 36
+                                        text: "投屏"; iconName: "cast"; appearance: "quiet"
+                                        visible: !!library.selection.canCast && !library.selection.pending
+                                        onClicked: dlnaDialog.open()
                                     }
                                     MotionButton {
                                         objectName: "openSourcePageButton"

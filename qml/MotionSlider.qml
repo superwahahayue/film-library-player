@@ -3,6 +3,7 @@ import QtQuick.Controls.Basic
 
 Slider {
     id: control
+    property real bufferedRatio: 0
     hoverEnabled: true
     implicitHeight: 22
     leftPadding: 8
@@ -22,6 +23,14 @@ Slider {
         radius: height / 2
         color: "#26ffffff"
         Behavior on height { NumberAnimation { duration: Theme.quick } }
+        Rectangle {
+            visible: control.bufferedRatio > 0
+            width: Math.max(0, Math.min(parent.width, parent.width * control.bufferedRatio))
+            height: parent.height
+            radius: height / 2
+            color: "#47ffffff"
+            Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+        }
         Rectangle {
             width: Math.max(0, parent.width * control.visualPosition)
             height: parent.height

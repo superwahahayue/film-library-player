@@ -2,6 +2,7 @@ package com.muvio.player.data
 
 import android.content.Context
 import com.muvio.player.model.DownloadRecord
+import com.muvio.player.model.FavoriteRecord
 import com.muvio.player.model.SourceItem
 import com.muvio.player.model.WatchRecord
 import org.json.JSONArray
@@ -217,5 +218,80 @@ class AppStore(private val context: Context) {
         val arr = JSONArray()
         terms.map(String::trim).filter(String::isNotEmpty).distinct().take(12).forEach { arr.put(it) }
         prefs.edit().putString("search_history", arr.toString()).apply()
+    }
+
+    fun loadFavorites(): List<FavoriteRecord> {
+        val raw = prefs.getString("favorites", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val s = o.optJSONObject("source") ?: continue
+                    val srcUrl = s.optString("url").trim()
+                    val srcName = s.optString("name").trim()
+                    val title = o.optString("title").trim()
+                    if (srcUrl.isEmpty() || srcName.isEmpty() || title.isEmpty()) continue
+                    add(
+                        FavoriteRecord(
+                            key = o.optString("key"),
+                            title = title,
+                            filmId = o.optString("filmId"),
+                            year = o.optString("year"),
+                            category = o.optString("category"),
+                            note = o.optString("note"),
+                            description = o.optString("description"),
+                            poster = o.optString("poster"),
+                            code = o.optString("code"),
+                            pageUrl = o.optString("pageUrl"),
+                            source = SourceItem(
+                                name = srcName,
+                                url = srcUrl,
+                                kind = s.optString("kind", "maccms"),
+                                category = s.optString("category"),
+                                scope = s.optString("scope", "both"),
+                                enabled = s.optBoolean("enabled", true),
+                                detailUrl = s.optString("detailUrl"),
+                                pluginId = s.optString("pluginId"),
+                            ),
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveFavorites(records: List<FavoriteRecord>) {
+        val arr = JSONArray()
+        for (f in records.take(48)) {
+            arr.put(
+                JSONObject().apply {
+                    put("key", f.key)
+                    put("title", f.title)
+                    put("filmId", f.filmId)
+                    put("year", f.year)
+                    put("category", f.category)
+                    put("note", f.note)
+                    put("description", f.description)
+                    put("poster", f.poster)
+                    put("code", f.code)
+                    put("pageUrl", f.pageUrl)
+                    put(
+                        "source",
+                        JSONObject().apply {
+                            put("name", f.source.name)
+                            put("url", f.source.url)
+                            put("kind", f.source.kind)
+                            put("category", f.source.category)
+                            put("scope", f.source.scope)
+                            put("enabled", f.source.enabled)
+                            put("detailUrl", f.source.detailUrl)
+                            put("pluginId", f.source.pluginId)
+                        }
+                    )
+                }
+            )
+        }
+        prefs.edit().putString("favorites", arr.toString()).apply()
     }
 }

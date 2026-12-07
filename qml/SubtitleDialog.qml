@@ -111,6 +111,67 @@ Popup {
                 }
                 RowLayout {
                     Layout.fillWidth: true
+                    visible: (library.media.audioTracks || []).length > 1
+                    Text { text: "音轨切换"; color: Theme.muted; font.family: Theme.family; font.pixelSize: 13; Layout.preferredWidth: 70 }
+                    Picker {
+                        id: audioTrackPicker
+                        objectName: "audioTrackPicker"
+                        Layout.fillWidth: true
+                        Accessible.name: "音轨切换"
+                        model: library.media.audioTracks || []
+                        currentIndex: Math.max(0, library.media.audioIndex || 0)
+                        onActivated: index => library.selectAudioTrack(index)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Text { text: "时间校准"; color: Theme.muted; font.family: Theme.family; font.pixelSize: 13; Layout.preferredWidth: 70 }
+                    MotionButton { touch: 30; text: "-0.5s"; appearance: "quiet"; hint: "字幕提前 0.5 秒 ([)"; onClicked: library.adjustSubtitleOffset(-0.5) }
+                    Rectangle {
+                        Layout.preferredHeight: 30
+                        Layout.preferredWidth: 72
+                        radius: Theme.radiusXs
+                        color: Theme.panel
+                        border.color: Theme.line
+                        Text {
+                            anchors.centerIn: parent
+                            text: ((library.subtitles.offset || 0) >= 0 ? "+" : "") + Number(library.subtitles.offset || 0).toFixed(1) + "s"
+                            color: Math.abs(library.subtitles.offset || 0) > 0.01 ? Theme.accent : Theme.muted
+                            font.family: Theme.monoFamily; font.pixelSize: 12; font.weight: Font.Medium
+                        }
+                    }
+                    MotionButton { touch: 30; text: "+0.5s"; appearance: "quiet"; hint: "字幕延后 0.5 秒 (])"; onClicked: library.adjustSubtitleOffset(0.5) }
+                    MotionButton {
+                        visible: Math.abs(library.subtitles.offset || 0) > 0.01
+                        touch: 30; text: "归零"; appearance: "quiet"
+                        onClicked: library.resetSubtitleOffset()
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Text { text: "字幕字号"; color: Theme.muted; font.family: Theme.family; font.pixelSize: 13; Layout.preferredWidth: 70 }
+                    Repeater {
+                        model: [
+                            { label: "小", scale: 0.85 },
+                            { label: "标准", scale: 1.0 },
+                            { label: "大", scale: 1.2 },
+                            { label: "特大", scale: 1.4 }
+                        ]
+                        delegate: MotionButton {
+                            required property var modelData
+                            touch: 30
+                            text: modelData.label
+                            appearance: Math.abs((library.subtitles.fontScale || 1.0) - modelData.scale) < 0.05 ? "primary" : "quiet"
+                            onClicked: library.setSubtitleScale(modelData.scale)
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
                     spacing: 6
                     Text { text: "模型位置"; color: Theme.muted; font.family: Theme.family; font.pixelSize: 13; Layout.preferredWidth: 70 }
                     TextField {

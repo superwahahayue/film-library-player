@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.provider.Settings
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.Window
@@ -23,10 +24,12 @@ internal class PlaybackTouchListener(
     private val window: Window?,
     private val isLocked: () -> Boolean,
     private val onLockedTap: () -> Unit,
+    private val onToggleControls: () -> Unit,
+    private val onPinchZoom: (zoomToFill: Boolean) -> Unit,
     private val getBaseSpeed: () -> Float,
     private val showFeedback: (String?) -> Unit,
 ) : View.OnTouchListener {
-    private enum class Gesture { Pending, Ignored, SpeedBoost, Seek, Adjust }
+    private enum class Gesture { Pending, Ignored, SpeedBoost, Seek, Adjust, Pinch }
 
     private val audio = view.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
@@ -41,6 +44,8 @@ internal class PlaybackTouchListener(
     private var seekTargetPos = 0L
     private var lockedTapCandidate = false
     private var speedBoostActive = false
+    private var cumulativeScale = 1f
+    private var pinchHandled = false
 
     private val clearFeedbackRunnable = Runnable { showFeedback(null) }
 
@@ -59,6 +64,37 @@ internal class PlaybackTouchListener(
         showFeedback("$label 倍速播放")
     }
 
+    private val scaleDetector = ScaleGestureDetector(
+        view.context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                if (isLocked()) return false
+                view.removeCallbacks(startSpeedBoost)
+                restoreSpeedIfNeeded()
+                gesture = Gesture.Pinch
+                cumulativeScale = 1f
+                pinchHandled = false
+                cancelDetector()
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (isLocked() || pinchHandled) return true
+                cumulativeScale *= detector.scaleFactor
+                if (cumulativeScale > 1.12f) {
+                    pinchHandled = true
+                    onPinchZoom(true)
+                    flashFeedback("画面铺满")
+                } else if (cumulativeScale < 0.88f) {
+                    pinchHandled = true
+                    onPinchZoom(false)
+                    flashFeedback("适应屏幕")
+                }
+                return true
+            }
+        }
+    )
+
     private val detector = GestureDetector(
         view.context,
         object : GestureDetector.SimpleOnGestureListener() {
@@ -69,7 +105,7 @@ internal class PlaybackTouchListener(
                     onLockedTap()
                     return true
                 }
-                if (view.isControllerFullyVisible) view.hideController() else view.showController()
+                onToggleControls()
                 return true
             }
 
@@ -133,6 +169,15 @@ internal class PlaybackTouchListener(
             return true
         }
 
+        scaleDetector.onTouchEvent(event)
+        if (gesture == Gesture.Pinch || scaleDetector.isInProgress) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                gesture = Gesture.Ignored
+                pinchHandled = false
+            }
+            return true
+        }
+
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 cancel()
@@ -151,11 +196,7 @@ internal class PlaybackTouchListener(
                     view.removeCallbacks(startSpeedBoost)
                     cancelDetector()
                     if (abs(dx) > abs(dy)) {
-                        if (beginHorizontalSeek()) {
-                            gesture = Gesture.Seek
-                        } else {
-                            gesture = Gesture.Ignored
-                        }
+                        gesture = if (beginHorizontalSeek()) Gesture.Seek else Gesture.Ignored
                     } else {
                         gesture = if (beginAdjustment()) Gesture.Adjust else Gesture.Ignored
                     }
@@ -174,14 +215,13 @@ internal class PlaybackTouchListener(
                 if (gesture == Gesture.Seek || gesture == Gesture.Adjust) {
                     showFeedback(null)
                 }
-                gesture = Gesture.Ignored
+                gesture = Gesture.Pinch
                 cancelDetector()
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 view.removeCallbacks(startSpeedBoost)
-                val active = gesture
-                when (active) {
+                when (gesture) {
                     Gesture.Seek -> {
                         view.player?.seekTo(seekTargetPos)
                         showFeedback(null)
@@ -192,7 +232,7 @@ internal class PlaybackTouchListener(
                         showFeedback(null)
                     }
                     Gesture.Pending -> detector.onTouchEvent(event)
-                    Gesture.Ignored -> Unit
+                    else -> Unit
                 }
                 gesture = Gesture.Ignored
                 return true
@@ -211,6 +251,7 @@ internal class PlaybackTouchListener(
         restoreSpeedIfNeeded()
         gesture = Gesture.Ignored
         lockedTapCandidate = false
+        pinchHandled = false
         showFeedback(null)
     }
 

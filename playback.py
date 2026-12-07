@@ -1,8 +1,9 @@
-"""Decode video with FFmpeg and play PCM through the Windows audio API."""
+"""Decode video with FFmpeg (D3D11VA hardware acceleration + HDR tone-mapping) and play PCM audio."""
 
 from collections import deque
 import ctypes as c
 from ctypes import wintypes as w
+from fractions import Fraction
 from pathlib import Path
 from queue import Empty, Full, Queue, SimpleQueue
 from threading import Event, Thread
@@ -14,6 +15,16 @@ from hls_relay import HlsRelay, is_surrit
 from web_playback import USER_AGENT
 
 import av
+
+try:
+    from av.codec.hwaccel import HWAccel, hwdevices_available
+    _AVAILABLE_HW = frozenset(hwdevices_available())
+except Exception:
+    HWAccel = None
+    _AVAILABLE_HW = frozenset()
+
+
+HDR_TRC_VALUES = frozenset({16, 18})  # AVCOL_TRC_SMPTE2084 (HDR10 PQ), AVCOL_TRC_ARIB_STD_B67 (HLG)
 
 
 class MediaHandle:
@@ -52,7 +63,19 @@ def _safe_media_url(address):
     ))
 
 
-def open_media(address, local, referer=''):
+def _preferred_hwaccel():
+    if HWAccel is None:
+        return None
+    for dev in ('d3d11va', 'd3d12va', 'dxva2', 'cuda'):
+        if dev in _AVAILABLE_HW:
+            try:
+                return HWAccel(device_type=dev, allow_software_fallback=True)
+            except Exception:
+                continue
+    return None
+
+
+def open_media(address, local, referer='', hwaccel=False):
     relay = None
     protocols = 'file,crypto,data' if local else 'http,https,httpproxy,tcp,tls,crypto'
     address = str(Path(address).resolve()) if local else _safe_media_url(address)
@@ -71,8 +94,15 @@ def open_media(address, local, referer=''):
             proxy = getproxies().get(media_url.scheme)
             if proxy and not proxy_bypass(media_url.netloc):
                 options['http_proxy'] = proxy
+    hw = _preferred_hwaccel() if hwaccel else None
     try:
-        container = av.open(address, timeout=(15.0, 8.0), options=options)
+        if hw is not None:
+            try:
+                container = av.open(address, timeout=(15.0, 8.0), options=options, hwaccel=hw)
+            except Exception:
+                container = av.open(address, timeout=(15.0, 8.0), options=options)
+        else:
+            container = av.open(address, timeout=(15.0, 8.0), options=options)
     except Exception:
         if relay:
             relay.close()
@@ -97,21 +127,41 @@ class AudioOutput:
         self.api = c.WinDLL('winmm')
         self.handle = c.c_void_p()
         self.buffers = deque()
+        self._last_volume = max(0, min(100, int(volume)))
+        self._paused = True
+        self._open_device()
+
+    def _open_device(self):
         spec = WaveFormat(1, 2, 48000, 192000, 4, 16, 0)
         status = self.api.waveOutOpen(c.byref(self.handle), w.UINT(0xFFFFFFFF), c.byref(spec), 0, 0, 0)
         if status:
             raise OSError(f'Windows 音频设备错误 {status}')
-        self.pause()
-        self.volume(volume)
+        self.api.waveOutPause(self.handle)
+        self._paused = True
+        self.volume(self._last_volume)
+
+    def _reopen_on_hotplug(self):
+        try:
+            self.reset()
+            self.api.waveOutClose(self.handle)
+        except Exception:
+            pass
+        self.handle = c.c_void_p()
+        self._open_device()
+        if not self._paused:
+            self.api.waveOutRestart(self.handle)
 
     def volume(self, value):
-        level = int(max(0, min(100, value)) * 65535 / 100)
+        self._last_volume = max(0, min(100, int(value)))
+        level = int(self._last_volume * 65535 / 100)
         self.api.waveOutSetVolume(self.handle, w.DWORD(level | (level << 16)))
 
     def pause(self):
+        self._paused = True
         self.api.waveOutPause(self.handle)
 
     def resume(self):
+        self._paused = False
         self.api.waveOutRestart(self.handle)
 
     def clean(self):
@@ -126,10 +176,17 @@ class AudioOutput:
         buffer = c.create_string_buffer(data)
         header = WaveHeader(c.addressof(buffer), len(data))
         if self.api.waveOutPrepareHeader(self.handle, c.byref(header), c.sizeof(header)):
-            raise OSError('无法准备音频缓冲区。')
+            self._reopen_on_hotplug()
+            if self.api.waveOutPrepareHeader(self.handle, c.byref(header), c.sizeof(header)):
+                raise OSError('无法准备音频缓冲区。')
         if self.api.waveOutWrite(self.handle, c.byref(header), c.sizeof(header)):
             self.api.waveOutUnprepareHeader(self.handle, c.byref(header), c.sizeof(header))
-            raise OSError('无法写入 Windows 音频设备。')
+            self._reopen_on_hotplug()
+            if self.api.waveOutPrepareHeader(self.handle, c.byref(header), c.sizeof(header)):
+                raise OSError('无法准备音频缓冲区。')
+            if self.api.waveOutWrite(self.handle, c.byref(header), c.sizeof(header)):
+                self.api.waveOutUnprepareHeader(self.handle, c.byref(header), c.sizeof(header))
+                raise OSError('无法写入 Windows 音频设备。')
         self.buffers.append((header, buffer))
 
     def reset(self):
@@ -143,32 +200,80 @@ class AudioOutput:
         self.api.waveOutClose(self.handle)
 
 
-def build_tempo_filter(rate):
-    if abs(rate - 1.0) < 0.01:
+class FilterPipe(tuple):
+    """2-tuple (source, sink) that retains a strong reference to its owning av.filter.Graph."""
+    def __new__(cls, graph, source, sink):
+        obj = super().__new__(cls, (source, sink))
+        obj._graph = graph
+        return obj
+
+
+def build_tempo_filter(rate, boost=1.0):
+    need_tempo = abs(rate - 1.0) >= 0.01
+    need_boost = abs(boost - 1.0) >= 0.02
+    if not need_tempo and not need_boost:
         return None
     graph = av.filter.Graph()
     source = graph.add_abuffer(format='s16', sample_rate=48000, layout='stereo')
-    tempo = graph.add('atempo', f'{rate:.2f}')
+    prev = source
+    if need_tempo:
+        tempo = graph.add('atempo', f'{rate:.2f}')
+        prev.link_to(tempo)
+        prev = tempo
+    if need_boost:
+        vol = graph.add('volume', f'{boost:.2f}')
+        prev.link_to(vol)
+        prev = vol
     sink = graph.add('abuffersink')
-    source.link_to(tempo)
-    tempo.link_to(sink)
+    prev.link_to(sink)
     graph.configure()
-    return source, sink
+    return FilterPipe(graph, source, sink)
+
+
+def _build_hdr_tonemap_graph(frame, out_w, out_h):
+    graph = av.filter.Graph()
+    src = graph.add_buffer(template=frame, time_base=frame.time_base or Fraction(1, 1000))
+    scale = graph.add('scale', f'{out_w}:{out_h}')
+    fmt_float = graph.add('format', 'gbrpf32le')
+    tonemap = graph.add('tonemap', 'tonemap=hable:desat=0')
+    fmt_rgb = graph.add('format', 'rgb24')
+    sink = graph.add('buffersink')
+    src.link_to(scale)
+    scale.link_to(fmt_float)
+    fmt_float.link_to(tonemap)
+    tonemap.link_to(fmt_rgb)
+    fmt_rgb.link_to(sink)
+    graph.configure()
+    return FilterPipe(graph, src, sink)
+
+
+def _describe_audio_stream(stream, idx):
+    meta = stream.metadata or {}
+    lang = (meta.get('language') or '').strip()
+    title = (meta.get('title') or '').strip()
+    codec = getattr(stream.codec_context, 'name', '') or ''
+    channels = getattr(stream.codec_context, 'channels', 0) or 0
+    ch_label = f'{channels}ch' if channels else ''
+    parts = [p for p in (title, lang.upper() if lang and lang.lower() != 'und' else '', codec.upper(), ch_label) if p]
+    return f'音轨 {idx + 1}' + (f' · {" / ".join(parts)}' if parts else '')
 
 
 class Playback:
-    def __init__(self, address, start=0, volume=75, local=False, referer='', rate=1.0):
+    def __init__(self, address, start=0, volume=75, local=False, referer='', rate=1.0, hwaccel=True):
         self.address = address
         self.start_at = start
-        self.volume = volume
+        self.volume = max(0, min(200, int(volume)))
         self.local = local
         self.referer = referer
-        self.rate = max(0.5, min(2.0, float(rate)))
+        self.rate = max(0.5, min(3.0, float(rate)))
+        self.use_hwaccel = bool(hwaccel)
         self.events = SimpleQueue()
         self.frames = Queue(maxsize=1)
         self.commands = SimpleQueue()
         self.stopped = Event()
         self.address_expired = False
+        self._tonemap_key = None
+        self._tonemap_graph = None
         self.thread = Thread(target=self.run, name='film-playback', daemon=True)
 
     def start(self):
@@ -177,30 +282,54 @@ class Playback:
     def stop(self):
         self.stopped.set()
 
+    def _boost_gain(self, vol):
+        return max(1.0, min(2.0, float(vol) / 100.0))
+
     def run(self):
         audio = None
         try:
-            with open_media(self.address, self.local, self.referer) as media:
+            with open_media(self.address, self.local, self.referer, hwaccel=self.use_hwaccel) as media:
                 if self.stopped.is_set():
                     return
-                video = next(iter(media.streams.video), None)
-                track = next(iter(media.streams.audio), None)
-                if video is None:
+                video_streams = list(media.streams.video)
+                audio_streams = list(media.streams.audio)
+                if not video_streams:
                     raise ValueError('地址没有可解码的视频轨道。')
+                video = max(
+                    video_streams,
+                    key=lambda s: ((s.width or 0) * (s.height or 0), s.bit_rate or 0),
+                )
+                if not getattr(video.codec_context, 'is_hwaccel', False):
+                    try:
+                        video.codec_context.thread_type = 'AUTO'
+                    except Exception:
+                        pass
+                audio_idx = 0 if audio_streams else -1
+                track = audio_streams[0] if audio_streams else None
                 if track is not None:
                     try:
-                        audio = AudioOutput(self.volume)
+                        audio = AudioOutput(min(100, self.volume))
                     except OSError:
                         self.events.put(('warning', 'Windows 音频设备无法打开，正在静音播放。'))
-                self.decode(media, video, track if audio else None, audio)
+                is_hw = bool(getattr(video.codec_context, 'is_hwaccel', False))
+                self.events.put(('tracks', {
+                    'hwaccel': is_hw,
+                    'resolution': f'{video.width}×{video.height}' if video.width and video.height else '',
+                    'audioTracks': [_describe_audio_stream(s, i) for i, s in enumerate(audio_streams)],
+                    'audioIndex': audio_idx if audio else -1,
+                }))
+                self.decode(media, video, audio_streams, audio_idx if audio else -1, audio)
         except av.HTTPNotFoundError:
-            self.address_expired = True
+            self.address_expired = not self.local
             self.report_error('播放地址已失效（HTTP 404）。可以切换线路。')
         except av.HTTPForbiddenError:
+            self.address_expired = not self.local
             self.report_error('上游拒绝了本次播放请求（HTTP 403）。可以切换线路。')
         except (TimeoutError, av.ExitError):
+            self.address_expired = not self.local
             self.report_error('等待视频响应超时。可以重试或切换线路。')
         except (OSError, av.FFmpegError):
+            self.address_expired = not self.local
             self.report_error('无法打开或读取视频。请检查地址，或切换线路。')
         except ModuleNotFoundError as error:
             self.report_error(f'播放器缺少组件 {error.name or "（名称未知）"}。请使用完整版本。')
@@ -216,12 +345,16 @@ class Playback:
         if not self.stopped.is_set():
             self.events.put(('error', message))
 
-    def decode(self, media, video, track, audio):
+    def decode(self, media, video, audio_streams, audio_idx, audio):
+        track = audio_streams[audio_idx] if (audio and 0 <= audio_idx < len(audio_streams)) else None
         streams = (video, track) if track else (video,)
         origin = (media.start_time or 0) / av.time_base
         duration = max(0, (media.duration or 0) / av.time_base)
         rate = self.rate
+        vol = self.volume
+        boost = self._boost_gain(vol)
         position = 0.0
+        buffered_pos = 0.0
         clock_base_pos = 0.0
         clock_base_time = None
         clock_starts = 0.0
@@ -234,14 +367,36 @@ class Playback:
         last_video = None
         last_media = 0.0
         cutoff = 0.0
+        packet_queue = deque()
         inbox = deque()
         pictures = deque()
         packets = media.demux(*streams)
         resampler = av.AudioResampler(format='s16', layout='stereo', rate=48000) if audio else None
-        tempo = build_tempo_filter(rate) if audio else None
+        tempo = build_tempo_filter(rate, boost) if audio else None
         self.events.put(('ready', duration))
         if duration and 0 < self.start_at < duration - 1:
             self.commands.put(('seek', self.start_at))
+
+        def pull_packet():
+            nonlocal end_of_input, buffered_pos
+            if end_of_input:
+                return False
+            try:
+                pkt = next(packets)
+            except StopIteration:
+                end_of_input = True
+                if duration:
+                    buffered_pos = duration
+                return False
+            if pkt.dts is None and pkt.pts is None:
+                return True
+            ts = pkt.pts if pkt.pts is not None else pkt.dts
+            if ts is not None and pkt.time_base is not None:
+                pkt_sec = max(0.0, float(ts * pkt.time_base) - origin)
+                if pkt_sec > buffered_pos:
+                    buffered_pos = min(duration, pkt_sec) if duration else pkt_sec
+            packet_queue.append(pkt)
+            return True
 
         while not self.stopped.is_set():
             now = time.monotonic()
@@ -267,10 +422,18 @@ class Playback:
                             audio.resume()
                 elif command == 'seek' and duration:
                     seek = max(0, min(duration - 0.05, value))
-                elif command == 'volume' and audio:
-                    audio.volume(value)
+                elif command == 'volume':
+                    vol = max(0, min(200, int(value)))
+                    new_boost = self._boost_gain(vol)
+                    if audio:
+                        audio.volume(min(100, vol))
+                        if abs(new_boost - boost) >= 0.02:
+                            boost = new_boost
+                            tempo = build_tempo_filter(rate, boost)
+                        else:
+                            boost = new_boost
                 elif command == 'rate':
-                    new_rate = max(0.5, min(2.0, float(value)))
+                    new_rate = max(0.5, min(3.0, float(value)))
                     if abs(new_rate - rate) >= 0.01:
                         rate = new_rate
                         if clock_base_time is not None and not paused:
@@ -280,7 +443,16 @@ class Playback:
                             audio.reset()
                             if paused or not audio_started:
                                 audio.pause()
-                            tempo = build_tempo_filter(rate)
+                            tempo = build_tempo_filter(rate, boost)
+                elif command == 'audio_track' and audio and audio_streams:
+                    new_idx = int(value)
+                    if 0 <= new_idx < len(audio_streams) and new_idx != audio_idx:
+                        audio_idx = new_idx
+                        track = audio_streams[audio_idx]
+                        streams = (video, track)
+                        self.events.put(('audio_selected', audio_idx))
+                        if duration:
+                            seek = max(0, min(duration - 0.05, position))
 
             if seek is not None:
                 try:
@@ -289,20 +461,21 @@ class Playback:
                     self.events.put(('warning', '这条线路暂不支持拖动进度。'))
                 else:
                     packets = media.demux(*streams)
+                    packet_queue.clear()
                     inbox.clear()
                     pictures.clear()
                     if audio:
                         audio.reset()
                         audio.pause()
                         resampler = av.AudioResampler(format='s16', layout='stereo', rate=48000)
-                        tempo = build_tempo_filter(rate)
+                        tempo = build_tempo_filter(rate, boost)
                     clock_base_time = None
                     audio_started = False
                     end_of_input = False
-                    # Prime one frame at the new position before starting the clock again.
                     waiting_for_seek_frame = True
                     paused = True
                     position = seek
+                    buffered_pos = seek
                     cutoff = seek
                     last_media = seek
                     last_video = None
@@ -326,22 +499,35 @@ class Playback:
                         clock_starts = now + 0.15
                         clock_base_pos = position
                         clock_base_time = clock_starts
+
+            # Opportunistically read ahead a few packets per cycle to smooth network jitter & update buffered bar.
+            if not end_of_input and len(packet_queue) < 96 and (buffered_pos - position) < 12.0:
+                pull_packet()
+
             if now - last_notice >= 0.08:
-                self.events.put(('position', min(position, duration) if duration else position))
+                clamped_pos = min(position, duration) if duration else position
+                self.events.put(('position', clamped_pos))
+                self.events.put(('buffered', max(clamped_pos, buffered_pos)))
                 last_notice = now
 
             if paused and last_video is not None:
-                self.stopped.wait(0.02)
-                continue
-            if not inbox and not end_of_input:
-                try:
-                    packet = next(packets)
-                except StopIteration:
-                    end_of_input = True
+                if not end_of_input and len(packet_queue) < 160 and (buffered_pos - position) < 18.0:
+                    pull_packet()
                 else:
-                    inbox.extend(packet.decode())
+                    self.stopped.wait(0.02)
+                continue
+            if not inbox:
+                if not packet_queue and not end_of_input:
+                    pull_packet()
+                if packet_queue:
+                    pkt = packet_queue.popleft()
+                    if pkt.stream == video or (track is not None and pkt.stream == track):
+                        try:
+                            inbox.extend(pkt.decode())
+                        except av.FFmpegError:
+                            pass
                     continue
-            if end_of_input and not inbox:
+            if end_of_input and not packet_queue and not inbox:
                 if last_video is None and not pictures:
                     raise ValueError('未取得可播放的视频帧。')
                 if audio:
@@ -351,6 +537,8 @@ class Playback:
                     return
                 self.stopped.wait(0.01)
                 continue
+            if not inbox:
+                continue
 
             frame = inbox[0]
             timestamp = max(0, float(frame.time) - origin) if frame.time is not None else position
@@ -359,11 +547,15 @@ class Playback:
                 continue
             if clock_base_time is None:
                 position = max(position, timestamp)
+                buffered_pos = max(buffered_pos, position)
                 clock_starts = now + 0.15
                 clock_base_pos = position
                 clock_base_time = clock_starts
             if not paused and timestamp > position + 0.35 * max(1.0, rate):
-                self.stopped.wait(0.01)
+                if not end_of_input and len(packet_queue) < 120 and (buffered_pos - position) < 15.0:
+                    pull_packet()
+                else:
+                    self.stopped.wait(0.008)
                 continue
             inbox.popleft()
             last_media = max(last_media, timestamp)
@@ -389,7 +581,21 @@ class Playback:
         scale = min(1, 1920 / frame.width, 1080 / frame.height)
         width = max(1, round(frame.width * scale)) if scale < 1 else frame.width
         height = max(1, round(frame.height * scale)) if scale < 1 else frame.height
-        rgb = frame.reformat(width=width, height=height, format='rgb24')
+        rgb = None
+        if getattr(frame, 'color_trc', 0) in HDR_TRC_VALUES:
+            key = (frame.width, frame.height, frame.format.name, width, height)
+            try:
+                if self._tonemap_key != key or self._tonemap_graph is None:
+                    self._tonemap_graph = _build_hdr_tonemap_graph(frame, width, height)
+                    self._tonemap_key = key
+                self._tonemap_graph[0].push(frame)
+                rgb = self._tonemap_graph[1].pull()
+            except Exception:
+                self._tonemap_graph = None
+                self._tonemap_key = None
+                rgb = None
+        if rgb is None:
+            rgb = frame.reformat(width=width, height=height, format='rgb24')
         plane = rgb.planes[0]
         image = (bytes(plane), rgb.width, rgb.height, plane.line_size)
         try:

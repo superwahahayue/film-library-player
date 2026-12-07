@@ -116,6 +116,32 @@ data class SourceProbe(
     val label: String = "",
 )
 
+data class FavoriteRecord(
+    val key: String,
+    val title: String,
+    val filmId: String,
+    val year: String = "",
+    val category: String = "",
+    val note: String = "",
+    val description: String = "",
+    val poster: String = "",
+    val code: String = "",
+    val pageUrl: String = "",
+    val source: SourceItem,
+)
+
+data class FailoverOption(
+    val label: String,
+    val url: String,
+    val referer: String,
+    val episodes: List<EpisodeItem> = emptyList(),
+    val episodeIdx: Int = 0,
+    val streamReferers: Map<String, String> = emptyMap(),
+    val pageUrl: String = "",
+    val sourceUrl: String = "",
+    val filmId: String = "",
+)
+
 data class PlayingMedia(
     val title: String,
     val url: String,
@@ -131,6 +157,9 @@ data class PlayingMedia(
     val pageUrl: String = "",
     val sourceUrl: String = "",
     val filmId: String = "",
+    val targetEpisodeName: String = "",
+    val failoverQueue: List<FailoverOption> = emptyList(),
+    val backupSources: List<FilmItem> = emptyList(),
 ) {
     val hasNextEpisode: Boolean get() = episodes.size > 1 && currentEpisodeIdx in 0 until episodes.lastIndex
     val hasPrevEpisode: Boolean get() = episodes.size > 1 && currentEpisodeIdx > 0

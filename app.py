@@ -19,10 +19,11 @@ from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from catalog import (
-    Film, LEGACY_WEB_ORIGINS, SCRIPT_PLUGINS, WEB_SITES, WEB_SOURCES, clean_query, details, episode_identity,
+    Film, LEGACY_WEB_ORIGINS, SCRIPT_PLUGINS, Source, WEB_SITES, WEB_SOURCES, clean_query, details, episode_identity,
     fetch_manifest, find_web_url_by_plugin_id, http_url, import_sources, is_direct_media,
     match_relevance, normalize_code, probe_source, search, title_key,
 )
+from dlna import cast_to_renderer, discover_renderers
 from downloader import DownloadManager, default_download_dir, reveal_in_explorer
 from playback import Playback
 from plugin_manager import DEFAULT_REPO_URL, PluginManager, fetch_repo, resolve_repo_candidates, version_tuple
@@ -225,7 +226,9 @@ class Library(QObject):
     subtitlesChanged = Signal()
     pluginsChanged = Signal()
     recentChanged = Signal()
+    favoritesChanged = Signal()
     downloadsChanged = Signal()
+    dlnaChanged = Signal()
     notice = Signal(str)
 
     def __init__(self, frame_provider, settings_path=DATA):
@@ -288,9 +291,17 @@ class Library(QObject):
             if isinstance(item, dict) and isinstance(item.get('key'), str)
             and isinstance(item.get('title'), str) and isinstance(item.get('address'), str)
         ][:16]
+        old_favorites = self.store.get('favorites')
+        self.favorites = [
+            item for item in (old_favorites if isinstance(old_favorites, list) else ())
+            if isinstance(item, dict) and isinstance(item.get('key'), str)
+            and isinstance(item.get('title'), str) and isinstance(item.get('source'), dict)
+        ][:48]
         old_volume = self.store.get('volume')
-        self._volume = max(0, min(100, old_volume)) if isinstance(old_volume, int) else 75
+        self._volume = max(0, min(200, old_volume)) if isinstance(old_volume, int) else 75
         self._rate = 1.0
+        self.auto_next = bool(self.store.get('auto_next', True))
+        self._dlna = {'busy': False, 'devices': [], 'feedback': ''}
         self._source_feedback = ''
         self._manifest_busy = False
         self._health = {'busy': False, 'done': 0, 'total': 0, 'ok': 0, 'failed': 0}
@@ -324,15 +335,20 @@ class Library(QObject):
         self.route_selection = None
         self.recovery = None
         self._position = 0.0
+        self._buffered_position = 0.0
         self.duration = 0.0
         self.last_saved = 0.0
         self.state = 'idle'
         self.playback_message = ''
+        self.track_info = {'hwaccel': False, 'resolution': '', 'audioTracks': [], 'audioIndex': -1}
         settings = self.store.get('subtitles')
         settings = settings if isinstance(settings, dict) else {}
         self.subtitle_mode = settings.get('mode') if settings.get('mode') in ('auto', 'cpu', 'cuda') else 'auto'
         self.subtitle_language = settings.get('language') if settings.get('language') in ('', 'ja', 'en', 'ko', 'zh') else ''
         self.subtitle_models_custom_dir = str(settings.get('models_dir') or '').strip()
+        raw_scale = settings.get('font_scale')
+        self.subtitle_scale = float(raw_scale) if isinstance(raw_scale, (int, float)) and 0.7 <= float(raw_scale) <= 1.6 else 1.0
+        self.subtitle_offset = 0.0
         self.subtitle_runtime = SubtitleRuntime(subtitle_model_path(settings_path, self.subtitle_models_custom_dir))
         self.subtitle_models_ready = models_ready(self.subtitle_runtime.root)
         self.subtitle_cache = settings_path.parent / 'subtitle-cache'
@@ -484,6 +500,13 @@ class Library(QObject):
     def searchState(self):
         return dict(self._telemetry)
 
+    def _favorite_identity(self, film):
+        if not film:
+            return ''
+        if film.code:
+            return f'fav:code:{film.code}'
+        return f'fav:{film.source.url}|{film.id or title_key(film.title)}'
+
     @Property('QVariantMap', notify=selectionChanged)
     def selection(self):
         group = self._results.groups.get(self.selected_key, [])
@@ -492,6 +515,11 @@ class Library(QObject):
         raw_poster = (film.poster if film and film.poster else next((item.poster for item in group if item.poster), ''))
         poster_ref = (film.page_url or film.source.url) if film else ''
         poster_uri = self.poster_cache.resolve(raw_poster, poster_ref) if raw_poster else ''
+        fav_id = self._favorite_identity(film)
+        is_fav = bool(fav_id and any(item.get('key') == fav_id for item in self.favorites))
+        cast_url = ''
+        if 0 <= self.episode_index < len(episodes):
+            cast_url = http_url(episodes[self.episode_index][1])
         return {'key': self.selected_key, 'title': film.title if film else '',
                 'code': film.code if film else '', 'year': film.year if film else '',
                 'category': film.category if film else '', 'note': film.note if film else '',
@@ -501,7 +529,8 @@ class Library(QObject):
                 'lines': [name for name, _ in self.lines], 'lineIndex': self.line_index,
                 'episodes': [name for name, _ in episodes], 'episodeIndex': self.episode_index,
                 'pending': self.detail_pending, 'status': self.detail_status,
-                'pageUrl': film.page_url if film else ''}
+                'pageUrl': film.page_url if film else '',
+                'isFavorite': is_fav, 'canCast': bool(cast_url)}
 
     @Property('QVariantMap', notify=sourceFeedbackChanged)
     def healthState(self):
@@ -511,13 +540,54 @@ class Library(QObject):
     def recentItems(self):
         return list(self.recent)
 
+    @Property('QVariantList', notify=favoritesChanged)
+    def favoriteItems(self):
+        rows = []
+        for item in self.favorites:
+            raw_poster = str(item.get('poster') or '')
+            src = item.get('source') or {}
+            ref = str(item.get('page_url') or src.get('url') or '')
+            poster_uri = self.poster_cache.resolve(raw_poster, ref) if raw_poster else ''
+            rows.append({
+                'key': item['key'],
+                'title': item['title'],
+                'note': str(item.get('note') or item.get('category') or src.get('name') or ''),
+                'code': str(item.get('code') or ''),
+                'poster': poster_uri,
+                'sourceName': str(src.get('name') or ''),
+            })
+        return rows
+
+    @Property('QVariantMap', notify=dlnaChanged)
+    def dlnaState(self):
+        return dict(self._dlna)
+
     @Property('QVariantMap', notify=mediaChanged)
     def media(self):
-        can_download = bool(self.playing and not self.playing.get('local') and http_url(self.playing.get('address', '')))
+        stream_url = http_url(self.playing.get('address', '')) if (self.playing and not self.playing.get('local')) else ''
+        can_download = bool(stream_url)
+        route = self.route
+        route_episodes = ()
+        route_ep_idx = -1
+        if route and 0 <= route.line_index < len(route.film.lines):
+            route_episodes = route.film.lines[route.line_index][1]
+            route_ep_idx = route.episode_index
+        has_prev = len(route_episodes) > 1 and route_ep_idx > 0
+        has_next = len(route_episodes) > 1 and 0 <= route_ep_idx < len(route_episodes) - 1
+        next_name = route_episodes[route_ep_idx + 1][0] if has_next else ''
         return {'title': self.playing['title'] if self.playing else '', 'state': self.state,
                 'duration': self.duration, 'message': self.playback_message,
                 'recovering': self.recovery is not None, 'rate': self._rate,
-                'canDownload': can_download}
+                'canDownload': can_download, 'canCast': bool(stream_url), 'streamUrl': stream_url,
+                'hasPrevEpisode': has_prev, 'hasNextEpisode': has_next,
+                'nextEpisodeName': next_name,
+                'episodes': [name for name, _ in route_episodes],
+                'episodeIndex': route_ep_idx,
+                'autoNext': self.auto_next,
+                'hwaccel': bool(self.track_info.get('hwaccel')),
+                'resolution': str(self.track_info.get('resolution') or ''),
+                'audioTracks': list(self.track_info.get('audioTracks') or ()),
+                'audioIndex': int(self.track_info.get('audioIndex', -1))}
 
     @Property('QVariantList', notify=downloadsChanged)
     def downloads(self):
@@ -548,11 +618,16 @@ class Library(QObject):
                 'modelsReady': self.subtitle_models_ready, 'canExport': can_export,
                 'modelsDir': str(models_dir), 'modelsDirUrl': QUrl.fromLocalFile(str(browse_dir)).toString(),
                 'modelsCustom': bool(self.subtitle_models_custom_dir),
-                'modelsLockedByEnv': bool(os.environ.get('FILMLIBRARY_MODELS_DIR', '').strip())}
+                'modelsLockedByEnv': bool(os.environ.get('FILMLIBRARY_MODELS_DIR', '').strip()),
+                'offset': round(self.subtitle_offset, 2), 'fontScale': round(self.subtitle_scale, 2)}
 
     @Property(float, notify=positionChanged)
     def position(self):
         return self._position
+
+    @Property(float, notify=positionChanged)
+    def bufferedPosition(self):
+        return self._buffered_position
 
     @Property(int, notify=volumeChanged)
     def volume(self):
@@ -1025,6 +1100,182 @@ class Library(QObject):
             return
         self.play_route(EpisodeRoute(self.selected_key, self.film, self.line_index, self.episode_index))
 
+    @Slot(int)
+    def playRouteEpisode(self, index):
+        route = self.route
+        if not route or not (0 <= route.line_index < len(route.film.lines)):
+            return
+        episodes = route.film.lines[route.line_index][1]
+        if not (0 <= index < len(episodes)):
+            return
+        if self.film == route.film and self.line_index == route.line_index:
+            self.episode_index = index
+            self.selectionChanged.emit()
+        self.play_route(EpisodeRoute(route.film_key, route.film, route.line_index, index))
+
+    @Slot()
+    def playNextEpisode(self):
+        if self.route:
+            self.playRouteEpisode(self.route.episode_index + 1)
+
+    @Slot()
+    def playPrevEpisode(self):
+        if self.route:
+            self.playRouteEpisode(self.route.episode_index - 1)
+
+    @Slot(bool)
+    def setAutoNextEnabled(self, enabled):
+        self.auto_next = bool(enabled)
+        self.save()
+        self.mediaChanged.emit()
+
+    @Slot()
+    def toggleFavorite(self):
+        film = self.film
+        if not film:
+            return
+        key = self._favorite_identity(film)
+        if any(item.get('key') == key for item in self.favorites):
+            self.favorites = [item for item in self.favorites if item.get('key') != key]
+            self.notice.emit(f'已取消收藏 · {film.title}')
+        else:
+            group = self._results.groups.get(self.selected_key, ())
+            poster = film.poster or next((item.poster for item in group if item.poster), '')
+            record = {
+                'key': key,
+                'title': film.title,
+                'id': film.id,
+                'year': film.year,
+                'category': film.category,
+                'note': film.note,
+                'description': film.description,
+                'code': film.code,
+                'page_url': film.page_url,
+                'poster': poster,
+                'source': asdict(film.source),
+            }
+            self.favorites = [record, *(item for item in self.favorites if item.get('key') != key)][:48]
+            self.notice.emit(f'已加入收藏 · {film.title}')
+        self.favoritesChanged.emit()
+        self.selectionChanged.emit()
+        self.save()
+
+    @Slot(str)
+    def openFavorite(self, fav_key):
+        record = next((item for item in self.favorites if item.get('key') == fav_key), None)
+        if not record:
+            return
+        src_data = record.get('source') or {}
+        url = str(src_data.get('url') or '').strip()
+        name = str(src_data.get('name') or '').strip()
+        if not url or not name:
+            return
+        source = next((s for s in self._sources if s.url == url), None) or Source(
+            name=name,
+            url=url,
+            kind=str(src_data.get('kind') or 'maccms'),
+            detail_url=str(src_data.get('detail_url') or ''),
+        )
+        film = Film(
+            source=source,
+            id=str(record.get('id') or ''),
+            title=str(record.get('title') or ''),
+            year=str(record.get('year') or ''),
+            category=str(record.get('category') or ''),
+            note=str(record.get('note') or ''),
+            description=str(record.get('description') or ''),
+            lines=(),
+            code=str(record.get('code') or ''),
+            page_url=str(record.get('page_url') or ''),
+            poster=str(record.get('poster') or ''),
+        )
+        group_key = f'code:{film.code}' if film.code else json.dumps((title_key(film.title), film.year), ensure_ascii=False)
+        if group_key not in self._results.groups:
+            self._results.groups[group_key] = [film]
+        elif not any(item.source.url == film.source.url and item.id == film.id for item in self._results.groups[group_key]):
+            self._results.groups[group_key].insert(0, film)
+        self.selected_key = group_key
+        idx = next((i for i, item in enumerate(self._results.groups[group_key]) if item.source.url == film.source.url and item.id == film.id), 0)
+        self.selectSource(idx)
+
+    @Slot(str)
+    def removeFavorite(self, fav_key):
+        self.favorites = [item for item in self.favorites if item.get('key') != fav_key]
+        self.favoritesChanged.emit()
+        self.selectionChanged.emit()
+        self.save()
+
+    @Slot()
+    def clearFavorites(self):
+        if not self.favorites:
+            return
+        self.favorites = []
+        self.favoritesChanged.emit()
+        self.selectionChanged.emit()
+        self.save()
+
+    def _current_cast_target(self):
+        if self.playing and not self.playing.get('local'):
+            url = http_url(self.playing.get('address', ''))
+            if url:
+                return url, str(self.playing.get('title') or 'Muvio')
+        if self.film and 0 <= self.line_index < len(self.lines):
+            episodes = self.lines[self.line_index][1]
+            if 0 <= self.episode_index < len(episodes):
+                ep_label, raw_url = episodes[self.episode_index]
+                url = http_url(raw_url)
+                if url:
+                    title = self.film.title if len(episodes) <= 1 else f'{self.film.title} · {ep_label}'
+                    return url, title
+        return '', ''
+
+    @Slot()
+    def copyCurrentStreamUrl(self):
+        url, _ = self._current_cast_target()
+        if not url:
+            self.notice.emit('当前没有可复制的在线视频流直链。')
+            return
+        clipboard = QGuiApplication.clipboard()
+        if clipboard:
+            clipboard.setText(url)
+            self.notice.emit('已复制视频流直链到剪贴板')
+
+    @Slot()
+    def discoverDlnaDevices(self):
+        if self._dlna['busy']:
+            return
+        self._dlna = {**self._dlna, 'busy': True, 'feedback': '正在扫描局域网电视 / 投屏设备…'}
+        self.dlnaChanged.emit()
+
+        def worker():
+            try:
+                devices = [d.to_dict() for d in discover_renderers(timeout=1.8)]
+                self.mailbox.put(('dlna_devices', (devices, '')))
+            except Exception as error:
+                self.mailbox.put(('dlna_devices', ([], str(error) or '扫描投屏设备失败')))
+
+        Thread(target=worker, daemon=True).start()
+
+    @Slot(str)
+    def castCurrentToDlna(self, control_url):
+        url, title = self._current_cast_target()
+        if not url:
+            self.notice.emit('请先选择或播放在线剧集后再投屏。')
+            return
+        target = next((d for d in self._dlna['devices'] if d['controlUrl'] == control_url), None)
+        dev_name = target['name'] if target else '投屏设备'
+        self._dlna = {**self._dlna, 'busy': True, 'feedback': f'正在推送视频流至 {dev_name}…'}
+        self.dlnaChanged.emit()
+
+        def worker():
+            try:
+                cast_to_renderer(control_url, url, title)
+                self.mailbox.put(('dlna_cast', (dev_name, '')))
+            except Exception as error:
+                self.mailbox.put(('dlna_cast', (dev_name, str(error) or '投屏发送失败')))
+
+        Thread(target=worker, daemon=True).start()
+
     def play_route(self, route, recovery=None):
         film = route.film
         episode, url = route.episode
@@ -1218,7 +1469,9 @@ class Library(QObject):
         self.state = 'loading'
         self.playback_message = f'正在尝试 {route.film.source.name} 的同一集…' if recovery else ''
         self._frame_url = ''
-        self._position = self.duration = self.last_saved = 0.0
+        self._position = self._buffered_position = self.duration = self.last_saved = 0.0
+        self.track_info = {'hwaccel': False, 'resolution': '', 'audioTracks': [], 'audioIndex': -1}
+        self.subtitle_offset = 0.0
         self.mediaChanged.emit()
         self.positionChanged.emit()
         self.frameChanged.emit()
@@ -1283,7 +1536,8 @@ class Library(QObject):
         self.state, self.playback_message = 'idle', ''
         self.provider.clear()
         self._frame_url = ''
-        self._position = self.duration = self.last_saved = 0.0
+        self._position = self._buffered_position = self.duration = self.last_saved = 0.0
+        self.track_info = {'hwaccel': False, 'resolution': '', 'audioTracks': [], 'audioIndex': -1}
         self.frameChanged.emit()
         self.positionChanged.emit()
         self.mediaChanged.emit()
@@ -1306,13 +1560,45 @@ class Library(QObject):
 
     @Slot(float)
     def setPlaybackRate(self, rate):
-        clamped = round(max(0.5, min(2.0, float(rate))), 2)
+        clamped = round(max(0.5, min(3.0, float(rate))), 2)
         if abs(clamped - self._rate) < 0.01:
             return
         self._rate = clamped
         if self.player:
             self.player.commands.put(('rate', self._rate))
         self.mediaChanged.emit()
+
+    @Slot(int)
+    def selectAudioTrack(self, index):
+        tracks = self.track_info.get('audioTracks') or ()
+        if self.player and 0 <= index < len(tracks):
+            self.player.commands.put(('audio_track', index))
+
+    @Slot(float)
+    def adjustSubtitleOffset(self, delta):
+        self.subtitle_offset = round(max(-30.0, min(30.0, self.subtitle_offset + float(delta))), 2)
+        self.update_caption(self._position)
+        self.subtitlesChanged.emit()
+        sign = '+' if self.subtitle_offset >= 0 else ''
+        self.notice.emit(f'字幕时间偏移：{sign}{self.subtitle_offset:.1f}s')
+
+    @Slot()
+    def resetSubtitleOffset(self):
+        if abs(self.subtitle_offset) < 0.01:
+            return
+        self.subtitle_offset = 0.0
+        self.update_caption(self._position)
+        self.subtitlesChanged.emit()
+        self.notice.emit('字幕时间偏移已重置为 0.0s')
+
+    @Slot(float)
+    def setSubtitleScale(self, scale):
+        clamped = round(max(0.75, min(1.5, float(scale))), 2)
+        if abs(clamped - self.subtitle_scale) < 0.01:
+            return
+        self.subtitle_scale = clamped
+        self.save()
+        self.subtitlesChanged.emit()
 
     @Slot(QUrl)
     def loadSubtitleFile(self, url):
@@ -1469,13 +1755,14 @@ class Library(QObject):
         self.subtitle_hold = None
 
     def update_caption(self, position):
+        shifted = max(0.0, position - self.subtitle_offset)
         if self.external_cues:
-            text = next((cue_text for start, end, cue_text in reversed(self.external_cues) if start <= position < end), '')
+            text = next((cue_text for start, end, cue_text in reversed(self.external_cues) if start <= shifted < end), '')
             covered = True
         else:
-            block = self.subtitle_blocks.get(int(position // BLOCK_SECONDS))
-            covered = block is not None and position <= block.end
-            text = next((cue_text for start, end, cue_text in reversed(block.cues) if start <= position < end), '') if covered else ''
+            block = self.subtitle_blocks.get(int(shifted // BLOCK_SECONDS))
+            covered = block is not None and shifted <= block.end
+            text = next((cue_text for start, end, cue_text in reversed(block.cues) if start <= shifted < end), '') if covered else ''
         if text != self.subtitle_text or covered != self.subtitle_covered:
             self.subtitle_text, self.subtitle_covered = text, covered
             self.subtitlesChanged.emit()
@@ -1511,7 +1798,7 @@ class Library(QObject):
 
     @Slot(int)
     def setVolume(self, volume):
-        self._volume = max(0, min(100, volume))
+        self._volume = max(0, min(200, volume))
         if self.player:
             self.player.commands.put(('volume', self._volume))
         self.volumeChanged.emit()
@@ -1535,23 +1822,34 @@ class Library(QObject):
         if key is None:
             return False
         original = route.film
-        group = self._results.groups.get(route.film_key, []) if original.year or route.film_key.startswith('code:') else []
+        group = self._results.groups.get(route.film_key, [])
         active = {source.url for source in self._sources if source.url not in self.disabled}
+        seen_urls = {route.episode[1]}
+        immediate_candidates = deque()
+        for l_idx, (_, episodes) in enumerate(original.lines):
+            if l_idx == route.line_index:
+                continue
+            for ep_idx, (label, url) in enumerate(episodes):
+                if episode_identity(label) == key and is_direct_media(url) and url not in seen_urls:
+                    seen_urls.add(url)
+                    immediate_candidates.append(EpisodeRoute(route.film_key, original, l_idx, ep_idx))
         sources = [(original, True)] if original.source.url in active else []
         others = [film for film in group if film.source.url != original.source.url and film.source.url in active]
         sources.extend((film, False) for film in others[:7])
-        if not sources:
+        if not sources and not immediate_candidates:
             return False
         self.remember()
         self.player.stop()
         self.reset_subtitles()
         self.player = None
-        recovery = Recovery(route.film_key, key, self.route_selection, self._position, len(sources), {route.episode[1]})
+        recovery = Recovery(route.film_key, key, self.route_selection, self._position, len(sources), seen_urls, immediate_candidates)
         self.recovery = recovery
-        self.state, self.playback_message = 'loading', '当前地址失效，正在查找同一集的播放线路…'
+        self.state, self.playback_message = 'loading', '当前线路异常，正在自动切换备用线路/片源…'
         self._frame_url = ''
         self.frameChanged.emit()
         self.mediaChanged.emit()
+        if immediate_candidates:
+            self.try_alternative()
         pending = SimpleQueue()
         for source in sources:
             pending.put(source)
@@ -1643,6 +1941,22 @@ class Library(QObject):
             if abs(value - self.last_saved) >= 10:
                 self.remember()
             return
+        if kind == 'buffered':
+            if abs(value - self._buffered_position) >= 0.25:
+                self._buffered_position = value
+                self.positionChanged.emit()
+            return
+        if kind == 'tracks':
+            self.track_info = dict(value)
+            self.mediaChanged.emit()
+            return
+        if kind == 'audio_selected':
+            self.track_info = {**self.track_info, 'audioIndex': int(value)}
+            self.mediaChanged.emit()
+            tracks = self.track_info.get('audioTracks') or ()
+            if 0 <= int(value) < len(tracks):
+                self.notice.emit(f'已切换至 {tracks[int(value)]}')
+            return
         if kind == 'seeked':
             if self.external_cues:
                 self.update_caption(value)
@@ -1679,6 +1993,15 @@ class Library(QObject):
             self.state, self._position = 'ended', value
             self.positionChanged.emit()
             self.remember()
+            route = self.route
+            if self.auto_next and route and 0 <= route.line_index < len(route.film.lines):
+                episodes = route.film.lines[route.line_index][1]
+                next_idx = route.episode_index + 1
+                if 0 <= next_idx < len(episodes):
+                    next_label = episodes[next_idx][0]
+                    self.notice.emit(f'正在自动连播 · {next_label}')
+                    self.playRouteEpisode(next_idx)
+                    return
         self.mediaChanged.emit()
 
     def poll(self):
@@ -1784,6 +2107,26 @@ class Library(QObject):
                 group = self._results.groups.get(self.selected_key, ())
                 if (self.film and self.film.poster == raw_url) or any(item.poster == raw_url for item in group):
                     self.selectionChanged.emit()
+                if any(item.get('poster') == raw_url for item in self.favorites):
+                    self.favoritesChanged.emit()
+            elif kind == 'dlna_devices':
+                devices, error = value
+                if error:
+                    self._dlna = {'busy': False, 'devices': [], 'feedback': error}
+                elif not devices:
+                    self._dlna = {'busy': False, 'devices': [], 'feedback': '未发现局域网电视/盒子，请确认与电脑处于同一 Wi-Fi 并已开启 DLNA'}
+                else:
+                    self._dlna = {'busy': False, 'devices': devices, 'feedback': f'发现 {len(devices)} 台可投屏设备'}
+                self.dlnaChanged.emit()
+            elif kind == 'dlna_cast':
+                dev_name, error = value
+                if error:
+                    self._dlna = {**self._dlna, 'busy': False, 'feedback': f'投屏失败：{error}'}
+                    self.notice.emit(f'投屏失败：{error}')
+                else:
+                    self._dlna = {**self._dlna, 'busy': False, 'feedback': f'已投屏至 {dev_name}'}
+                    self.notice.emit(f'已发送投屏至 {dev_name}')
+                self.dlnaChanged.emit()
         player = self.player
         if player:
             while True:
@@ -1837,12 +2180,15 @@ class Library(QObject):
 
     def save(self):
         self.store.update(sources=[asdict(source) for source in self._sources], disabled=sorted(self.disabled),
-                          volume=self._volume, history=dict(list(self.history.items())[-300:]),
+                          volume=self._volume, auto_next=self.auto_next,
+                          history=dict(list(self.history.items())[-300:]),
                           recent=self.recent[:16],
+                          favorites=self.favorites[:48],
                           subtitles={
                               'mode': self.subtitle_mode,
                               'language': self.subtitle_language,
                               'models_dir': self.subtitle_models_custom_dir,
+                              'font_scale': self.subtitle_scale,
                           },
                           downloads={
                               'dir': self.download_custom_dir,

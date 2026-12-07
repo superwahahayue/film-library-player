@@ -1,5 +1,8 @@
 package com.muvio.player.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
@@ -36,7 +39,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Layers
@@ -45,6 +50,8 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -101,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.muvio.player.model.DownloadRecord
+import com.muvio.player.model.FavoriteRecord
 import com.muvio.player.model.FilmGroup
 import com.muvio.player.model.SearchMode
 import kotlinx.coroutines.delay
@@ -126,10 +134,14 @@ fun MuvioApp(vm: MuvioViewModel) {
         if (activePlaying != null) {
             PlayerScreen(
                 media = activePlaying,
+                autoFailoverBusy = state.autoFailoverBusy,
                 onClose = { pos, dur -> vm.closePlayer(pos, dur) },
                 onSaveProgress = { pos, dur -> vm.savePlaybackProgress(pos, dur) },
                 onSwitchEpisode = { idx, pos, dur -> vm.switchPlayingEpisode(idx, pos, dur) },
+                onPreloadedTransition = { newIdx, prevDur -> vm.onPreloadedEpisodeTransition(newIdx, prevDur) },
+                onAutoFailover = { failedPos, onExhausted -> vm.tryAutoFailover(failedPos, onExhausted) },
                 onDownload = { title, url, ref -> vm.enqueueDownload(title, url, ref) },
+                onOpenCast = { title, url -> vm.openCastSheet(title, url) },
             )
         } else {
             Scaffold(
@@ -225,7 +237,7 @@ fun MuvioApp(vm: MuvioViewModel) {
         }
 
         AnimatedVisibility(
-            visible = state.toast.isNotBlank() && (activePlaying != null || state.selectedGroup == null),
+            visible = state.toast.isNotBlank() && state.castTarget == null && (activePlaying != null || state.selectedGroup == null),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -235,6 +247,10 @@ fun MuvioApp(vm: MuvioViewModel) {
         ) {
             MuvioToastPill(message = state.toast)
         }
+    }
+
+    if (state.castTarget != null) {
+        CastActionSheet(state = state, vm = vm)
     }
 
     if (showLinkDialog) {
@@ -533,6 +549,41 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
                             }
                         }
                     }
+                    if (state.favorites.isNotEmpty()) {
+                        item(key = "favorites_section") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("我的收藏 · 追番", color = MuvioColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(
+                                        onClick = { vm.clearFavorites() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("清空", color = MuvioColors.Subdued, fontSize = 12.sp)
+                                    }
+                                }
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    items(state.favorites, key = { it.key }) { fav ->
+                                        FavoritePosterCard(
+                                            fav = fav,
+                                            onOpen = { vm.openFavorite(fav) },
+                                            onRemove = { vm.removeFavorite(fav.key) },
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                            }
+                        }
+                    }
                     if (state.history.isNotEmpty()) {
                         item(key = "watch_history_header") {
                             Row(
@@ -757,7 +808,30 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                             )
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(film.title, color = MuvioColors.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 3)
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    film.title,
+                                    color = MuvioColors.Text,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 3,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                val isFav = vm.isFavorite(film)
+                                IconButton(
+                                    onClick = { vm.toggleFavorite(film, fallbackPoster = group.poster) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Default.Star else Icons.Default.StarBorder,
+                                        contentDescription = if (isFav) "取消收藏" else "加入收藏",
+                                        tint = if (isFav) MuvioColors.Accent else MuvioColors.Muted,
+                                    )
+                                }
+                            }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(film.code, film.year, film.category, film.note).filter(String::isNotBlank).forEach { tag ->
                                     Surface(color = MuvioColors.Elevated, shape = RoundedCornerShape(8.dp)) {
@@ -965,15 +1039,25 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                                         val dlTitle = if (episodes.size <= 1) film.title else "${film.title} - ${ep.name}"
                                         vm.enqueueDownload(dlTitle, ep.url, film.streamReferers[ep.url] ?: film.pageUrl)
                                     },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
-                                    Icon(Icons.Default.Download, contentDescription = null, tint = MuvioColors.Text)
+                                    Icon(Icons.Default.Download, contentDescription = null, tint = MuvioColors.Text, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = if (episodes.size > 1 && currentEp != null) "下载 ${currentEp.name}" else "下载",
+                                        text = "下载",
                                         color = MuvioColors.Text,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val ep = currentEp ?: return@OutlinedButton
+                                        val castTitle = if (episodes.size <= 1) film.title else "${film.title} · ${ep.name}"
+                                        vm.openCastSheet(castTitle, ep.url)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(Icons.Default.Cast, contentDescription = "投屏或外部播放", tint = MuvioColors.Accent, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1620,6 +1704,231 @@ private fun textFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = MuvioColors.Text,
     cursorColor = MuvioColors.Accent,
 )
+
+@Composable
+private fun FavoritePosterCard(
+    fav: FavoriteRecord,
+    onOpen: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val cardShape = RoundedCornerShape(12.dp)
+    Surface(
+        color = MuvioColors.Panel,
+        shape = cardShape,
+        modifier = Modifier
+            .width(106.dp)
+            .border(1.dp, MuvioColors.Line, cardShape)
+            .clickable(onClick = onOpen),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp)
+                    .background(MuvioColors.Elevated),
+            ) {
+                if (fav.poster.isNotBlank()) {
+                    AsyncImage(
+                        model = fav.poster,
+                        contentDescription = fav.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Star,
+                            contentDescription = null,
+                            tint = MuvioColors.Accent.copy(alpha = 0.55f),
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x99090A0E))
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "取消收藏",
+                        tint = MuvioColors.Text,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = fav.title,
+                    color = MuvioColors.Text,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = fav.code.ifBlank { fav.note.ifBlank { fav.source.name } },
+                    color = MuvioColors.Subdued,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CastActionSheet(state: MuvioUiState, vm: MuvioViewModel) {
+    val target = state.castTarget ?: return
+    val context = LocalContext.current
+    val (title, url) = target
+
+    ModalBottomSheet(
+        onDismissRequest = { vm.closeCastSheet() },
+        containerColor = MuvioColors.Panel,
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Default.Cast, contentDescription = null, tint = MuvioColors.Accent)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("DLNA 投屏与外部播放", color = MuvioColors.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(title, color = MuvioColors.Subdued, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(
+                        onClick = { vm.scanDlnaDevices() },
+                        enabled = !state.dlnaScanning,
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "重新扫描", tint = MuvioColors.Accent)
+                    }
+                }
+
+                Surface(
+                    color = MuvioColors.Canvas,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (state.dlnaScanning) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MuvioColors.Accent)
+                        }
+                        Text(
+                            text = state.dlnaFeedback.ifBlank { "点击右上角刷新扫描局域网电视/盒子" },
+                            color = MuvioColors.Muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                if (state.dlnaDevices.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.dlnaDevices.forEach { dev ->
+                            val devShape = RoundedCornerShape(12.dp)
+                            Surface(
+                                color = MuvioColors.Elevated,
+                                shape = devShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MuvioColors.Line, devShape),
+                                onClick = { vm.castToDlna(dev) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(Icons.Default.Cast, contentDescription = null, tint = MuvioColors.Accent, modifier = Modifier.size(20.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(dev.name, color = MuvioColors.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(dev.location, color = MuvioColors.Subdued, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text("投屏", color = MuvioColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MuvioColors.Line)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val mime = if (url.lowercase().contains(".m3u8")) "application/x-mpegURL" else "video/*"
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(url), mime)
+                                putExtra("title", title)
+                            }
+                            val ok = runCatching {
+                                context.startActivity(Intent.createChooser(intent, "选择外部播放器"))
+                            }.isSuccess
+                            if (!ok) vm.showToast("未找到可用的外部播放器应用")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null, tint = MuvioColors.Text, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("外部播放器", color = MuvioColors.Text, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Muvio Stream URL", url))
+                            vm.showToast("已复制视频流直链")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = MuvioColors.Accent, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("复制直链", color = MuvioColors.Accent, fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            AnimatedVisibility(
+                visible = state.toast.isNotBlank(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                MuvioToastPill(message = state.toast)
+            }
+        }
+    }
+}
 
 private fun formatMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)

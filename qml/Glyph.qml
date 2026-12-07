@@ -8,7 +8,7 @@ Item {
     implicitWidth: 18
     implicitHeight: 18
 
-    readonly property bool filledIcon: name === "play" || name === "pause" || name === "stop"
+    readonly property bool filledIcon: name === "play" || name === "pause" || name === "stop" || name === "starFill" || name === "next" || name === "prev"
     readonly property string svgPath: {
         switch (name) {
         case "search":
@@ -55,6 +55,22 @@ Item {
             return "M 3.5 6.2 L 20.5 6.2 L 20.5 17.8 L 3.5 17.8 Z M 7 11 L 12 11 M 14.8 11 L 17 11 M 7 14.2 L 9.5 14.2 M 12.2 14.2 L 17 14.2"
         case "download":
             return "M 12 4.5 L 12 15.2 M 7.5 11 L 12 15.5 L 16.5 11 M 5 18.8 L 19 18.8"
+        case "star":
+            return "M 12 3.8 L 14.5 9 L 20.2 9.8 L 16.1 13.8 L 17.1 19.5 L 12 16.8 L 6.9 19.5 L 7.9 13.8 L 3.8 9.8 L 9.5 9 Z"
+        case "starFill":
+            return "M 12 3.6 L 14.6 8.9 L 20.4 9.7 L 16.2 13.8 L 17.2 19.6 L 12 16.8 L 6.8 19.6 L 7.8 13.8 L 3.6 9.7 L 9.4 8.9 Z"
+        case "pip":
+            return "M 3.5 5.5 L 20.5 5.5 L 20.5 18.5 L 3.5 18.5 Z M 12.2 11.5 L 19 11.5 L 19 17 L 12.2 17 Z"
+        case "cast":
+            return "M 3.5 8.2 L 3.5 5.5 L 20.5 5.5 L 20.5 18.5 L 14.5 18.5 M 3.5 18.5 L 3.6 18.5 M 3.5 14.8 A 3.7 3.7 0 0 1 7.2 18.5 M 3.5 11.2 A 7.3 7.3 0 0 1 10.8 18.5"
+        case "next":
+            return "M 5.5 5.8 L 15.2 12 L 5.5 18.2 Z M 16.2 5.8 L 18.6 5.8 L 18.6 18.2 L 16.2 18.2 Z"
+        case "prev":
+            return "M 18.5 5.8 L 8.8 12 L 18.5 18.2 Z M 5.4 5.8 L 7.8 5.8 L 7.8 18.2 L 5.4 18.2 Z"
+        case "aspect":
+            return "M 3.5 5.5 L 20.5 5.5 L 20.5 18.5 L 3.5 18.5 Z M 7 10.5 L 7 8 L 9.8 8 M 17 13.5 L 17 16 L 14.2 16"
+        case "list":
+            return "M 5 7.5 L 19 7.5 M 5 12 L 19 12 M 5 16.5 L 19 16.5"
         default:
             return ""
         }
