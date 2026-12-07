@@ -949,6 +949,30 @@ ApplicationWindow {
                         id: filmPreviewCard
                         objectName: "filmPreviewCard"
                         readonly property bool active: library.media.state === "idle" && library.selection.key.length > 0
+                        property bool batchDownloadMode: false
+                        property var batchSelected: ({})
+                        readonly property string selectionContextKey: library.selection.key + "|" + library.selection.sourceIndex + "|" + library.selection.lineIndex
+                        readonly property string selectedEpisodeName: (library.selection.episodeIndex >= 0 && library.selection.episodeIndex < library.selection.episodes.length)
+                                                                      ? library.selection.episodes[library.selection.episodeIndex] : ""
+                        readonly property int batchCount: Object.keys(batchSelected).length
+                        onSelectionContextKeyChanged: {
+                            batchDownloadMode = false
+                            batchSelected = ({})
+                        }
+                        function toggleBatchIndex(idx) {
+                            const next = Object.assign({}, batchSelected)
+                            if (next[idx]) delete next[idx]
+                            else next[idx] = true
+                            batchSelected = next
+                        }
+                        function selectAllBatch() {
+                            const next = {}
+                            for (let i = 0; i < library.selection.episodes.length; ++i) next[i] = true
+                            batchSelected = next
+                        }
+                        function batchIndices() {
+                            return Object.keys(batchSelected).map(function(k) { return Number(k) }).sort(function(a, b) { return a - b })
+                        }
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         anchors.leftMargin: Math.max(24, Math.min(48, (stage.width - width) / 2))
@@ -1092,6 +1116,29 @@ ApplicationWindow {
                                 }
                             }
 
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: !library.selection.pending && library.selection.episodes.length > 1
+                                spacing: 6
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: filmPreviewCard.batchDownloadMode
+                                          ? "勾选要下载的剧集（已选 " + filmPreviewCard.batchCount + " / " + library.selection.episodes.length + " 集）"
+                                          : "剧集（单击选中，双击立即播放）"
+                                    color: filmPreviewCard.batchDownloadMode ? Theme.accent : Theme.subdued
+                                    font.family: Theme.family; font.pixelSize: 11
+                                }
+                                MotionButton {
+                                    visible: filmPreviewCard.batchDownloadMode
+                                    touch: 24; appearance: "quiet"
+                                    text: filmPreviewCard.batchCount === library.selection.episodes.length ? "清空" : "全选"
+                                    onClicked: {
+                                        if (filmPreviewCard.batchCount === library.selection.episodes.length) filmPreviewCard.batchSelected = ({})
+                                        else filmPreviewCard.selectAllBatch()
+                                    }
+                                }
+                            }
+
                             Flickable {
                                 id: episodeGridFlick
                                 objectName: "episodeGrid"
@@ -1115,8 +1162,9 @@ ApplicationWindow {
                                             id: epChip
                                             required property string modelData
                                             required property int index
-                                            readonly property bool selected: library.selection.episodeIndex === index
-                                            width: Math.min(episodeFlow.width, Math.max(68, epChipText.implicitWidth + 22))
+                                            readonly property bool batchChecked: filmPreviewCard.batchDownloadMode && !!filmPreviewCard.batchSelected[index]
+                                            readonly property bool selected: filmPreviewCard.batchDownloadMode ? batchChecked : (library.selection.episodeIndex === index)
+                                            width: Math.min(episodeFlow.width, Math.max(68, epChipText.implicitWidth + 24))
                                             height: 32
                                             radius: Theme.radiusSm
                                             color: selected ? Theme.accentSoft : epMouse.containsMouse ? Theme.hovered : Theme.elevated
@@ -1127,7 +1175,7 @@ ApplicationWindow {
                                                 id: epChipText
                                                 anchors.centerIn: parent
                                                 width: Math.min(implicitWidth, parent.width - 14)
-                                                text: epChip.modelData
+                                                text: (epChip.batchChecked ? "✓ " : "") + epChip.modelData
                                                 color: epChip.selected ? Theme.accent : Theme.text
                                                 font.family: Theme.family; font.pixelSize: 12
                                                 font.weight: epChip.selected ? Font.DemiBold : Font.Normal
@@ -1139,7 +1187,13 @@ ApplicationWindow {
                                                 anchors.fill: parent
                                                 hoverEnabled: true
                                                 cursorShape: Qt.PointingHandCursor
-                                                onClicked: library.playEpisode(epChip.index)
+                                                onClicked: {
+                                                    if (filmPreviewCard.batchDownloadMode) filmPreviewCard.toggleBatchIndex(epChip.index)
+                                                    else library.selectEpisode(epChip.index)
+                                                }
+                                                onDoubleClicked: {
+                                                    if (!filmPreviewCard.batchDownloadMode) library.playEpisode(epChip.index)
+                                                }
                                             }
                                         }
                                     }
@@ -1151,23 +1205,66 @@ ApplicationWindow {
                                 Layout.topMargin: 2
                                 spacing: 8
                                 MotionButton {
+                                    visible: !filmPreviewCard.batchDownloadMode
                                     touch: 38
-                                    text: "播放正片"; iconName: "play"; appearance: "primary"
+                                    text: library.selection.episodes.length > 1 && filmPreviewCard.selectedEpisodeName
+                                          ? "播放 " + filmPreviewCard.selectedEpisodeName : "播放正片"
+                                    iconName: "play"; appearance: "primary"
                                     enabled: library.selection.episodeIndex >= 0
                                     onClicked: library.playSelection()
                                 }
                                 MotionButton {
+                                    visible: !filmPreviewCard.batchDownloadMode
                                     touch: 38
-                                    text: "下载"; iconName: "download"
+                                    text: library.selection.episodes.length > 1 && filmPreviewCard.selectedEpisodeName
+                                          ? "下载 " + filmPreviewCard.selectedEpisodeName : "下载"
+                                    iconName: "download"
                                     hint: "下载当前选中剧集为本地 MP4"
                                     enabled: library.selection.episodeIndex >= 0
                                     onClicked: library.downloadSelection()
                                 }
                                 MotionButton {
+                                    objectName: "batchDownloadToggleButton"
+                                    visible: !filmPreviewCard.batchDownloadMode && library.selection.episodes.length > 1 && !library.selection.pending
+                                    touch: 38
+                                    text: "多选下载"
+                                    appearance: "quiet"
+                                    hint: "批量勾选多集一起加入下载队列"
+                                    onClicked: {
+                                        filmPreviewCard.batchDownloadMode = true
+                                        const initial = {}
+                                        if (library.selection.episodeIndex >= 0) initial[library.selection.episodeIndex] = true
+                                        filmPreviewCard.batchSelected = initial
+                                    }
+                                }
+                                MotionButton {
+                                    objectName: "confirmBatchDownloadButton"
+                                    visible: filmPreviewCard.batchDownloadMode
+                                    touch: 38
+                                    text: "下载已选 (" + filmPreviewCard.batchCount + " 集)"
+                                    iconName: "download"; appearance: "primary"
+                                    enabled: filmPreviewCard.batchCount > 0
+                                    onClicked: {
+                                        library.downloadEpisodes(filmPreviewCard.batchIndices())
+                                        filmPreviewCard.batchDownloadMode = false
+                                        filmPreviewCard.batchSelected = ({})
+                                    }
+                                }
+                                MotionButton {
+                                    visible: filmPreviewCard.batchDownloadMode
+                                    touch: 38
+                                    text: "取消"
+                                    appearance: "quiet"
+                                    onClicked: {
+                                        filmPreviewCard.batchDownloadMode = false
+                                        filmPreviewCard.batchSelected = ({})
+                                    }
+                                }
+                                MotionButton {
+                                    visible: !filmPreviewCard.batchDownloadMode && !!library.selection.pageUrl && !library.selection.pending
                                     touch: 38
                                     text: "来源网页"; iconName: "link"; appearance: "quiet"
                                     hint: "在默认浏览器中打开原站点页面"
-                                    visible: !!library.selection.pageUrl && !library.selection.pending
                                     onClicked: library.openSourcePage()
                                 }
                                 Item { Layout.fillWidth: true }

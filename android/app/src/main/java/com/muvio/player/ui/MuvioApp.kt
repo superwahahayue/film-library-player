@@ -544,42 +544,126 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                 }
                 val lineIdx = state.selectedLineIdx.coerceIn(0, film.lines.lastIndex)
                 val episodes = film.lines[lineIdx].episodes
-                Text("剧集（点击直接播放）", color = MuvioColors.Subdued, fontSize = 12.sp)
+                var selectedEpIdx by remember(film.id, state.selectedSourceIdx, lineIdx) { mutableIntStateOf(0) }
+                var batchMode by remember(film.id, state.selectedSourceIdx, lineIdx) { mutableStateOf(false) }
+                var batchSelected by remember(film.id, state.selectedSourceIdx, lineIdx) { mutableStateOf(setOf<Int>()) }
+                val safeEpIdx = selectedEpIdx.coerceIn(0, (episodes.size - 1).coerceAtLeast(0))
+                val currentEp = episodes.getOrNull(safeEpIdx)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (batchMode) "勾选要下载的剧集（已选 ${batchSelected.size} / ${episodes.size} 集）"
+                        else if (episodes.size > 1) "剧集（点击选中后可播放或下载）" else "剧集",
+                        color = if (batchMode) MuvioColors.Accent else MuvioColors.Subdued,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (episodes.size > 1) {
+                        if (batchMode) {
+                            TextButton(onClick = {
+                                batchSelected = if (batchSelected.size == episodes.size) emptySet()
+                                else episodes.indices.toSet()
+                            }) {
+                                Text(if (batchSelected.size == episodes.size) "清空" else "全选", color = MuvioColors.Accent, fontSize = 12.sp)
+                            }
+                        } else {
+                            TextButton(onClick = {
+                                batchMode = true
+                                batchSelected = setOf(safeEpIdx)
+                            }) {
+                                Text("多选下载", color = MuvioColors.Muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     episodes.forEachIndexed { epIdx, ep ->
+                        val isBatchChecked = batchMode && epIdx in batchSelected
+                        val isSelected = if (batchMode) isBatchChecked else (epIdx == safeEpIdx)
                         Surface(
-                            color = MuvioColors.Elevated,
+                            color = if (isSelected) MuvioColors.AccentSoft else MuvioColors.Elevated,
                             shape = RoundedCornerShape(10.dp),
-                            onClick = { vm.playEpisode(film, lineIdx, epIdx) },
+                            modifier = if (isSelected) Modifier.border(1.dp, MuvioColors.Accent, RoundedCornerShape(10.dp)) else Modifier,
+                            onClick = {
+                                if (batchMode) {
+                                    batchSelected = if (epIdx in batchSelected) batchSelected - epIdx else batchSelected + epIdx
+                                } else {
+                                    selectedEpIdx = epIdx
+                                }
+                            },
                         ) {
                             Text(
-                                ep.name,
-                                color = MuvioColors.Text,
+                                text = (if (isBatchChecked) "✓ " else "") + ep.name,
+                                color = if (isSelected) MuvioColors.Accent else MuvioColors.Text,
                                 fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { vm.playEpisode(film, lineIdx, 0) },
-                        colors = ButtonDefaults.buttonColors(containerColor = MuvioColors.Accent, contentColor = MuvioColors.AccentInk),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("立即播放", fontWeight = FontWeight.SemiBold)
+                if (batchMode) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                batchSelected.sorted().forEach { idx ->
+                                    val ep = episodes.getOrNull(idx) ?: return@forEach
+                                    val dlTitle = if (episodes.size <= 1) film.title else "${film.title} - ${ep.name}"
+                                    vm.enqueueDownload(dlTitle, ep.url, film.streamReferers[ep.url] ?: film.pageUrl)
+                                }
+                                batchMode = false
+                                batchSelected = emptySet()
+                            },
+                            enabled = batchSelected.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(containerColor = MuvioColors.Accent, contentColor = MuvioColors.AccentInk),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("下载已选 (${batchSelected.size} 集)", fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(onClick = {
+                            batchMode = false
+                            batchSelected = emptySet()
+                        }) {
+                            Text("取消", color = MuvioColors.Text)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            val ep = episodes.firstOrNull() ?: return@OutlinedButton
-                            vm.enqueueDownload(film.title, ep.url, film.streamReferers[ep.url] ?: film.pageUrl)
-                        },
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = null, tint = MuvioColors.Text)
-                        Spacer(Modifier.width(4.dp))
-                        Text("下载", color = MuvioColors.Text)
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { vm.playEpisode(film, lineIdx, safeEpIdx) },
+                            colors = ButtonDefaults.buttonColors(containerColor = MuvioColors.Accent, contentColor = MuvioColors.AccentInk),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (episodes.size > 1 && currentEp != null) "播放 ${currentEp.name}" else "立即播放",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val ep = currentEp ?: return@OutlinedButton
+                                val dlTitle = if (episodes.size <= 1) film.title else "${film.title} - ${ep.name}"
+                                vm.enqueueDownload(dlTitle, ep.url, film.streamReferers[ep.url] ?: film.pageUrl)
+                            },
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, tint = MuvioColors.Text)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (episodes.size > 1 && currentEp != null) "下载 ${currentEp.name}" else "下载",
+                                color = MuvioColors.Text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

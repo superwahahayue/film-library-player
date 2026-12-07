@@ -1049,6 +1049,41 @@ class Library(QObject):
         _, added = self.downloader.enqueue(title, clean_url, referer)
         self.notice.emit(f'已加入下载队列 · {title}' if added else f'该视频已在下载队列中 · {title}')
 
+    @Slot('QVariantList')
+    def downloadEpisodes(self, indices):
+        if not (self.film and 0 <= self.line_index < len(self.lines)):
+            return
+        episodes = self.lines[self.line_index][1]
+        added_count = 0
+        skipped = 0
+        seen = set()
+        for raw in indices or ():
+            try:
+                idx = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if idx in seen or not (0 <= idx < len(episodes)):
+                continue
+            seen.add(idx)
+            ep_label, url = episodes[idx]
+            clean_url = http_url(url)
+            if not clean_url:
+                continue
+            referer = dict(self.film.stream_referers).get(url, '') or self.film.page_url or ''
+            title = self.film.title if len(episodes) <= 1 else f'{self.film.title} - {ep_label}'
+            _, added = self.downloader.enqueue(title, clean_url, referer)
+            if added:
+                added_count += 1
+            else:
+                skipped += 1
+        if added_count:
+            extra = f'（{skipped} 集已在队列中）' if skipped else ''
+            self.notice.emit(f'已将 {added_count} 集加入下载队列{extra}')
+        elif skipped:
+            self.notice.emit(f'所选 {skipped} 集均已在下载队列中')
+        else:
+            self.notice.emit('未找到可下载的有效剧集地址。')
+
     @Slot()
     def downloadPlaying(self):
         if not self.playing or self.playing.get('local'):
