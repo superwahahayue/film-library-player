@@ -110,6 +110,12 @@ data class DownloadRecord(
     val canPlay: Boolean get() = status == "已完成" && (downloadKey.isNotBlank() || localUri.isNotBlank())
 }
 
+data class SourceProbe(
+    val ok: Boolean,
+    val latencyMs: Long = 0L,
+    val label: String = "",
+)
+
 data class PlayingMedia(
     val title: String,
     val url: String,
@@ -118,4 +124,14 @@ data class PlayingMedia(
     val startPositionMs: Long = 0L,
     val historyKey: String = "",
     val downloadKey: String = "",
-)
+    val filmTitle: String = "",
+    val episodes: List<EpisodeItem> = emptyList(),
+    val currentEpisodeIdx: Int = 0,
+    val streamReferers: Map<String, String> = emptyMap(),
+    val pageUrl: String = "",
+    val sourceUrl: String = "",
+    val filmId: String = "",
+) {
+    val hasNextEpisode: Boolean get() = episodes.size > 1 && currentEpisodeIdx in 0 until episodes.lastIndex
+    val hasPrevEpisode: Boolean get() = episodes.size > 1 && currentEpisodeIdx > 0
+}

@@ -5,6 +5,7 @@ import com.muvio.player.model.FilmItem
 import com.muvio.player.model.LineItem
 import com.muvio.player.model.RepoPluginEntry
 import com.muvio.player.model.SourceItem
+import com.muvio.player.model.SourceProbe
 import com.muvio.player.model.WebSiteRule
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -837,5 +838,39 @@ object CatalogEngine {
             return SourceItem(rule.name, key, "web", rule.category, rule.scope, true, pluginId = rule.id)
         }
         throw IllegalStateException("该脚本插件暂未提供安卓适配规则")
+    }
+
+    private val probeClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun probeSource(source: SourceItem): SourceProbe {
+        val target = when {
+            source.kind == "maccms" -> {
+                val sep = if ('?' in source.url) "&" else "?"
+                "${source.url}${sep}ac=list&pg=1"
+            }
+            else -> source.url
+        }
+        val started = System.nanoTime()
+        return runCatching {
+            val req = Request.Builder()
+                .url(target)
+                .header("User-Agent", USER_AGENT)
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                val ms = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(1L)
+                if (resp.code in 200..399) {
+                    SourceProbe(ok = true, latencyMs = ms, label = "${ms}ms")
+                } else {
+                    SourceProbe(ok = false, latencyMs = ms, label = "HTTP ${resp.code}")
+                }
+            }
+        }.getOrElse {
+            SourceProbe(ok = false, label = "连接失败")
+        }
     }
 }

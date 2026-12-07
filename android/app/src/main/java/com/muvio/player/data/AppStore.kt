@@ -199,4 +199,23 @@ class AppStore(private val context: Context) {
         }
         prefs.edit().putString("downloads", arr.toString()).apply()
     }
+
+    fun loadSearchHistory(): List<String> {
+        val raw = prefs.getString("search_history", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val term = arr.optString(i).trim()
+                    if (term.isNotEmpty() && term !in this) add(term)
+                }
+            }.take(12)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSearchHistory(terms: List<String>) {
+        val arr = JSONArray()
+        terms.map(String::trim).filter(String::isNotEmpty).distinct().take(12).forEach { arr.put(it) }
+        prefs.edit().putString("search_history", arr.toString()).apply()
+    }
 }

@@ -3,12 +3,14 @@ package com.muvio.player.ui
 import android.content.Context
 import android.media.AudioManager
 import android.provider.Settings
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.Window
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
@@ -19,9 +21,12 @@ import kotlin.math.roundToInt
 internal class PlaybackTouchListener(
     private val view: PlayerView,
     private val window: Window?,
+    private val isLocked: () -> Boolean,
+    private val onLockedTap: () -> Unit,
+    private val getBaseSpeed: () -> Float,
     private val showFeedback: (String?) -> Unit,
 ) : View.OnTouchListener {
-    private enum class Gesture { Pending, Ignored, Seek, Adjust }
+    private enum class Gesture { Pending, Ignored, SpeedBoost, Seek, Adjust }
 
     private val audio = view.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
@@ -31,29 +36,103 @@ internal class PlaybackTouchListener(
     private var leftSide = false
     private var initialLevel = 0f
     private var maxVolume = 0
-    private var targetPosition = 0L
+    private var seekStartPos = 0L
+    private var seekDuration = 0L
+    private var seekTargetPos = 0L
+    private var lockedTapCandidate = false
+    private var speedBoostActive = false
 
-    private val repeatSeek = object : Runnable {
-        override fun run() {
-            val player = view.player ?: return
-            if (!player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return
-            val duration = player.duration
-            if (duration == C.TIME_UNSET || duration <= 0L) return
+    private val clearFeedbackRunnable = Runnable { showFeedback(null) }
 
-            if (gesture == Gesture.Pending) {
-                targetPosition = player.currentPosition
-                startGesture(Gesture.Seek)
-            }
-            val step = if (leftSide) -5_000L else 5_000L
-            val next = (targetPosition + step).coerceIn(0L, duration)
-            if (next != targetPosition) player.seekTo(next)
-            targetPosition = next
-            showFeedback(if (leftSide) "快退" else "快进")
-            if (next in 1L until duration) view.postDelayed(this, 750L)
-        }
+    private val startSpeedBoost = Runnable {
+        if (isLocked() || gesture != Gesture.Pending) return@Runnable
+        val player = view.player ?: return@Runnable
+        if (!player.playWhenReady) return@Runnable
+        val base = getBaseSpeed()
+        val boost = maxOf(2.0f, base * 1.5f).coerceAtMost(3.0f)
+        gesture = Gesture.SpeedBoost
+        speedBoostActive = true
+        cancelDetector()
+        player.playbackParameters = PlaybackParameters(boost)
+        view.removeCallbacks(clearFeedbackRunnable)
+        val label = if (boost % 1.0f == 0f) "${boost.toInt()}x" else "%.1fx".format(boost)
+        showFeedback("$label 倍速播放")
     }
 
+    private val detector = GestureDetector(
+        view.context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (isLocked()) {
+                    onLockedTap()
+                    return true
+                }
+                if (view.isControllerFullyVisible) view.hideController() else view.showController()
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (isLocked()) {
+                    onLockedTap()
+                    return true
+                }
+                val player = view.player ?: return true
+                val width = view.width.coerceAtLeast(1).toFloat()
+                val ratio = e.x / width
+                if (ratio < 0.30f || ratio > 0.70f) {
+                    if (player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+                        val delta = if (ratio < 0.30f) -10_000L else 10_000L
+                        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                        val next = (player.currentPosition + delta).let { pos ->
+                            if (dur != null) pos.coerceIn(0L, dur) else pos.coerceAtLeast(0L)
+                        }
+                        player.seekTo(next)
+                        flashFeedback(if (delta < 0L) "快退 10 秒" else "快进 10 秒")
+                    }
+                } else {
+                    if (player.isPlaying) {
+                        player.pause()
+                        flashFeedback("已暂停")
+                    } else {
+                        if (player.playbackState == Player.STATE_ENDED) {
+                            player.seekTo(0L)
+                        }
+                        player.play()
+                        flashFeedback("继续播放")
+                    }
+                }
+                return true
+            }
+        }
+    )
+
     override fun onTouch(v: View, event: MotionEvent): Boolean {
+        if (isLocked()) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    cancel()
+                    downX = event.x
+                    downY = event.y
+                    lockedTapCandidate = true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
+                        lockedTapCandidate = false
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (lockedTapCandidate) onLockedTap()
+                    lockedTapCandidate = false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    lockedTapCandidate = false
+                }
+            }
+            return true
+        }
+
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 cancel()
@@ -61,47 +140,119 @@ internal class PlaybackTouchListener(
                 downY = event.y
                 leftSide = downX < view.width / 2f
                 gesture = Gesture.Pending
-                view.postDelayed(repeatSeek, ViewConfiguration.getLongPressTimeout().toLong())
+                view.postDelayed(startSpeedBoost, ViewConfiguration.getLongPressTimeout().toLong())
+                detector.onTouchEvent(event)
+                return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val vertical = downY - event.y
-                val horizontal = abs(event.x - downX)
-                if (gesture == Gesture.Pending && (abs(vertical) > touchSlop || horizontal > touchSlop)) {
-                    view.removeCallbacks(repeatSeek)
-                    gesture = Gesture.Ignored
-                    if (abs(vertical) > horizontal && beginAdjustment()) startGesture(Gesture.Adjust)
+                val dx = event.x - downX
+                val dy = downY - event.y
+                if (gesture == Gesture.Pending && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                    view.removeCallbacks(startSpeedBoost)
+                    cancelDetector()
+                    if (abs(dx) > abs(dy)) {
+                        if (beginHorizontalSeek()) {
+                            gesture = Gesture.Seek
+                        } else {
+                            gesture = Gesture.Ignored
+                        }
+                    } else {
+                        gesture = if (beginAdjustment()) Gesture.Adjust else Gesture.Ignored
+                    }
                 }
-                if (gesture == Gesture.Adjust) adjustLevel(vertical)
+                when (gesture) {
+                    Gesture.Seek -> updateHorizontalSeek(dx)
+                    Gesture.Adjust -> adjustLevel(dy)
+                    Gesture.Pending -> detector.onTouchEvent(event)
+                    else -> Unit
+                }
+                return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                val consume = gesture == Gesture.Seek || gesture == Gesture.Adjust
-                if (consume) cancel()
-                view.removeCallbacks(repeatSeek)
+                view.removeCallbacks(startSpeedBoost)
+                restoreSpeedIfNeeded()
+                if (gesture == Gesture.Seek || gesture == Gesture.Adjust) {
+                    showFeedback(null)
+                }
                 gesture = Gesture.Ignored
-                return consume
+                cancelDetector()
+                return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val consume = gesture == Gesture.Seek || gesture == Gesture.Adjust
+            MotionEvent.ACTION_UP -> {
+                view.removeCallbacks(startSpeedBoost)
+                val active = gesture
+                when (active) {
+                    Gesture.Seek -> {
+                        view.player?.seekTo(seekTargetPos)
+                        showFeedback(null)
+                    }
+                    Gesture.Adjust -> showFeedback(null)
+                    Gesture.SpeedBoost -> {
+                        restoreSpeedIfNeeded()
+                        showFeedback(null)
+                    }
+                    Gesture.Pending -> detector.onTouchEvent(event)
+                    Gesture.Ignored -> Unit
+                }
+                gesture = Gesture.Ignored
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
                 cancel()
-                return consume
+                return true
             }
         }
-        return gesture == Gesture.Seek || gesture == Gesture.Adjust
+        return true
     }
 
     fun cancel() {
-        view.removeCallbacks(repeatSeek)
+        view.removeCallbacks(startSpeedBoost)
+        view.removeCallbacks(clearFeedbackRunnable)
+        restoreSpeedIfNeeded()
         gesture = Gesture.Ignored
+        lockedTapCandidate = false
         showFeedback(null)
     }
 
-    private fun startGesture(next: Gesture) {
-        // Clear PlayerView's pending click so releasing a gesture does not toggle controls.
+    private fun restoreSpeedIfNeeded() {
+        if (!speedBoostActive) return
+        speedBoostActive = false
+        view.player?.playbackParameters = PlaybackParameters(getBaseSpeed())
+    }
+
+    private fun flashFeedback(message: String) {
+        view.removeCallbacks(clearFeedbackRunnable)
+        showFeedback(message)
+        view.postDelayed(clearFeedbackRunnable, 900L)
+    }
+
+    private fun cancelDetector() {
         val now = android.os.SystemClock.uptimeMillis()
         val cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, downX, downY, 0)
-        view.onTouchEvent(cancelEvent)
+        detector.onTouchEvent(cancelEvent)
         cancelEvent.recycle()
-        gesture = next
+    }
+
+    private fun beginHorizontalSeek(): Boolean {
+        val player = view.player ?: return false
+        if (!player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return false
+        val dur = player.duration
+        if (dur == C.TIME_UNSET || dur <= 0L) return false
+        seekStartPos = player.currentPosition.coerceIn(0L, dur)
+        seekDuration = dur
+        seekTargetPos = seekStartPos
+        return true
+    }
+
+    private fun updateHorizontalSeek(dx: Float) {
+        val width = view.width.coerceAtLeast(1).toFloat()
+        val spanMs = minOf(seekDuration, 120_000L).coerceAtLeast(15_000L)
+        val deltaMs = ((dx / width) * spanMs).toLong()
+        seekTargetPos = (seekStartPos + deltaMs).coerceIn(0L, seekDuration)
+        val diffSec = ((seekTargetPos - seekStartPos) / 1000L)
+        val sign = if (diffSec >= 0L) "+${diffSec}s" else "${diffSec}s"
+        view.removeCallbacks(clearFeedbackRunnable)
+        showFeedback("${formatTime(seekTargetPos)} / ${formatTime(seekDuration)}  ($sign)")
     }
 
     private fun beginAdjustment(): Boolean {
@@ -129,6 +280,15 @@ internal class PlaybackTouchListener(
             }
             (volume * 100f / maxVolume).roundToInt()
         }
+        view.removeCallbacks(clearFeedbackRunnable)
         showFeedback(if (leftSide) "亮度 $percent%" else "音量 $percent%")
+    }
+
+    private fun formatTime(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
     }
 }
