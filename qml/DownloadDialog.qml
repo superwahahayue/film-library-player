@@ -32,7 +32,7 @@ Popup {
         if (item.status === "queued") return "等待空闲下载槽…"
         if (item.status === "done") {
             const bytes = formatBytes(item.downloaded)
-            return item.path ? ("已下载 " + bytes + " · " + item.path) : ("已下载 " + bytes)
+            return bytes !== "0 B" ? (bytes + " · 离线可播 · 双击直接播放") : "离线可播 · 双击直接播放"
         }
         if (item.total > 0) return formatBytes(item.downloaded) + " / " + formatBytes(item.total)
         if (item.downloaded > 0 && item.progress >= 0.02) {
@@ -66,6 +66,10 @@ Popup {
             library.setDownloadDir(selectedFolder.toString())
             dirField.text = library.downloadConfig.dir
         }
+    }
+    ConfirmDialog {
+        id: dlConfirm
+        parent: popup.parent
     }
     Connections {
         target: library
@@ -230,18 +234,31 @@ Popup {
                     width: downloadList.width - 10
                     implicitHeight: itemCol.implicitHeight + 24
                     radius: Theme.radiusMd
-                    color: Theme.canvas
+                    color: (modelData.status === "done" && cardDoubleClick.containsMouse) ? Theme.elevated : Theme.canvas
                     border.width: 1
                     border.color: modelData.status === "error" ? "#38ff9b8e"
                                   : modelData.status === "downloading" ? "#33ffbf86"
                                   : modelData.status === "done" ? "#268fd4a4"
                                   : Theme.line
+                    Behavior on color { ColorAnimation { duration: Theme.quick } }
+
+                    MouseArea {
+                        id: cardDoubleClick
+                        anchors.fill: parent
+                        enabled: modelData.status === "done"
+                        hoverEnabled: modelData.status === "done"
+                        cursorShape: modelData.status === "done" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onDoubleClicked: {
+                            library.playDownloadedFile(modelData.path)
+                            popup.close()
+                        }
+                    }
 
                     ColumnLayout {
                         id: itemCol
                         anchors.fill: parent
                         anchors.margins: 12
-                        spacing: 8
+                        spacing: modelData.status === "done" ? 6 : 8
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -274,21 +291,19 @@ Popup {
                         }
 
                         Rectangle {
+                            visible: modelData.status !== "done"
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 5
-                            radius: 2.5
+                            Layout.preferredHeight: 4
+                            radius: 2
                             color: Theme.elevated
                             clip: true
                             Rectangle {
                                 height: parent.height
-                                radius: 2.5
-                                width: modelData.status === "done" ? parent.width
-                                       : modelData.status === "downloading" && modelData.progress < 0 ? parent.width * 0.35
+                                radius: 2
+                                width: modelData.status === "downloading" && modelData.progress < 0 ? parent.width * 0.35
                                        : parent.width * Math.max(0, Math.min(1, modelData.progress))
                                 x: modelData.status === "downloading" && modelData.progress < 0 ? pulsePos : 0
-                                color: modelData.status === "done" ? Theme.ok
-                                       : modelData.status === "error" ? Theme.danger
-                                       : Theme.accent
+                                color: modelData.status === "error" ? Theme.danger : Theme.accent
                                 Behavior on width {
                                     enabled: !(modelData.status === "downloading" && modelData.progress < 0)
                                     NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
@@ -352,7 +367,16 @@ Popup {
                             MotionButton {
                                 visible: modelData.status !== "queued" && modelData.status !== "downloading"
                                 touch: 28; text: "移除"; appearance: "quiet"
-                                onClicked: library.removeDownload(modelData.id)
+                                onClicked: {
+                                    const targetId = modelData.id
+                                    const targetTitle = modelData.title
+                                    dlConfirm.ask(
+                                        "移除下载记录",
+                                        "确认从列表移除「" + targetTitle + "」吗？（已保存的本地 MP4 文件不会被删除）",
+                                        "移除",
+                                        function() { library.removeDownload(targetId) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -398,7 +422,12 @@ Popup {
             MotionButton {
                 touch: 34; text: "清空已完成"; appearance: "quiet"
                 enabled: downloadList.count > library.activeDownloadCount
-                onClicked: library.clearFinishedDownloads()
+                onClicked: dlConfirm.ask(
+                    "清空已完成记录",
+                    "将清理列表中所有非下载中的记录（已保存的本地视频文件会保留在硬盘中）。",
+                    "清空",
+                    function() { library.clearFinishedDownloads() }
+                )
             }
             MotionButton { touch: 34; text: "关闭"; onClicked: popup.close() }
         }

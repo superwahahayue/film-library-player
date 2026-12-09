@@ -111,6 +111,10 @@ Popup {
         border.color: Theme.lineStrong
         transform: Translate { x: sheet.slideOffset }
     }
+    ConfirmDialog {
+        id: srcConfirm
+        parent: sheet.parent
+    }
     contentItem: Item {
         transform: Translate { x: sheet.slideOffset }
         ColumnLayout {
@@ -329,7 +333,20 @@ Popup {
                         MotionButton { touch: 34; text: "检测接口"; enabled: sheet.picks.length === 1; onClicked: library.probeSource(sheet.selectedUrls[0]) }
                         MotionButton {
                             touch: 34; text: "移除"; enabled: sheet.picks.length > 0
-                            onClicked: sheet.preserveScroll(function() { library.removeSources(sheet.selectedUrls); sheet.selectedUrls = [] })
+                            onClicked: {
+                                const urls = sheet.selectedUrls.slice()
+                                srcConfirm.ask(
+                                    "移除已选片源",
+                                    "确认移除选中的 " + urls.length + " 个片源吗？后续可通过插件仓库或配置备份恢复。",
+                                    "移除",
+                                    function() {
+                                        sheet.preserveScroll(function() {
+                                            library.removeSources(urls)
+                                            sheet.selectedUrls = []
+                                        })
+                                    }
+                                )
+                            }
                         }
                         Item { Layout.fillWidth: true }
                         SpinRing { Layout.preferredWidth: 16; Layout.preferredHeight: 16; running: library.healthState.busy }

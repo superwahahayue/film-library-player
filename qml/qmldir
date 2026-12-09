@@ -8,3 +8,4 @@ SpinRing 1.0 SpinRing.qml
 SourceSheet 1.0 SourceSheet.qml
 LinkDialog 1.0 LinkDialog.qml
 SubtitleDialog 1.0 SubtitleDialog.qml
+ConfirmDialog 1.0 ConfirmDialog.qml
