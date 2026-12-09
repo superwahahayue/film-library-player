@@ -8,7 +8,7 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: window
     objectName: "filmWindow"
-    title: "幕影 · Muvio"
+    title: "Vesper"
     visible: true
     width: Math.min(1300, Screen.desktopAvailableWidth - 44)
     height: Math.min(820, Screen.desktopAvailableHeight - 55)
@@ -329,24 +329,14 @@ ApplicationWindow {
                     smooth: true
                     mipmap: true
                 }
-                RowLayout {
-                    spacing: 6
-                    Text {
-                        text: "幕影"
-                        color: Theme.text
-                        font.family: Theme.family
-                        font.pixelSize: 16
-                        font.weight: Font.DemiBold
-                    }
-                    Text {
-                        text: "Muvio"
-                        color: Theme.subdued
-                        font.family: Theme.family
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        font.letterSpacing: 0.6
-                        Layout.alignment: Qt.AlignVCenter
-                    }
+                Text {
+                    text: "Vesper"
+                    color: Theme.text
+                    font.family: Theme.family
+                    font.pixelSize: 17
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.5
+                    Layout.alignment: Qt.AlignVCenter
                 }
                 Item { Layout.fillWidth: true }
                 MotionButton {

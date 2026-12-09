@@ -172,9 +172,14 @@ fun MuvioApp(vm: MuvioViewModel) {
                             colors = TopAppBarDefaults.topAppBarColors(containerColor = MuvioColors.Canvas),
                             title = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                    MuvioYMark(modifier = Modifier.size(25.dp))
-                                    Text("幕影", color = MuvioColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                                    Text("Muvio", color = MuvioColors.Subdued, fontSize = 12.sp)
+                                    VesperVMark(modifier = Modifier.size(25.dp))
+                                    Text(
+                                        "Vesper",
+                                        color = MuvioColors.Text,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 18.sp,
+                                        letterSpacing = 0.4.sp,
+                                    )
                                 }
                             },
                             actions = {
@@ -605,29 +610,33 @@ private fun ContinueWatchingCard(
 }
 
 @Composable
-private fun MuvioYMark(modifier: Modifier = Modifier) {
+private fun VesperVMark(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.21f
-        val lTop = Offset(w * 0.18f, h * 0.16f)
-        val rTop = Offset(w * 0.82f, h * 0.16f)
-        val fork = Offset(w * 0.50f, h * 0.54f)
-        val bot = Offset(w * 0.50f, h * 0.88f)
+        val stroke = w * 0.205f
+        val lTop = Offset(w * 0.175f, h * 0.165f)
+        val rTop = Offset(w * 0.825f, h * 0.165f)
+        val apex = Offset(w * 0.500f, h * 0.845f)
         val backBrush = Brush.linearGradient(
-            colors = listOf(Color(0xFFFFC792), Color(0xFFF48A56), Color(0xFFD65640)),
+            colors = listOf(Color(0xFFFFC994), Color(0xFFF48A56), Color(0xFFD4553F)),
             start = rTop,
-            end = bot,
+            end = apex,
         )
-        drawLine(backBrush, rTop, fork, strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(backBrush, fork, bot, strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(Color(0x66240C0A), Offset(w * 0.44f, h * 0.48f), Offset(w * 0.53f, h * 0.57f), strokeWidth = stroke * 1.15f, cap = StrokeCap.Round)
+        drawLine(backBrush, rTop, apex, strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(
+            color = Color(0x66220B08),
+            start = Offset(w * 0.545f, h * 0.59f),
+            end = Offset(w * 0.505f, h * 0.79f),
+            strokeWidth = stroke * 0.76f,
+            cap = StrokeCap.Round,
+        )
         val frontBrush = Brush.linearGradient(
-            colors = listOf(Color(0xFFFFF5E4), Color(0xFFFFD19F), Color(0xFFF59A58)),
+            colors = listOf(Color(0xFFFFF6E6), Color(0xFFFFD19F), Color(0xFFF59A58)),
             start = lTop,
-            end = fork,
+            end = apex,
         )
-        drawLine(frontBrush, lTop, fork, strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(frontBrush, lTop, apex, strokeWidth = stroke, cap = StrokeCap.Round)
     }
 }
 
@@ -938,7 +947,7 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
                             .border(1.dp, MuvioColors.LineStrong, RoundedCornerShape(18.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        MuvioYMark(modifier = Modifier.size(34.dp))
+                        VesperVMark(modifier = Modifier.size(34.dp))
                     }
                     Text(
                         "开始探索片库",
@@ -1667,7 +1676,7 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
                             text = { Text("导出配置备份 (.json)", color = MuvioColors.Text, fontSize = 13.sp) },
                             onClick = {
                                 backupMenuExpanded = false
-                                exportBackupLauncher.launch("muvio-backup.json")
+                                exportBackupLauncher.launch("vesper-backup.json")
                             },
                         )
                         DropdownMenuItem(
@@ -2573,7 +2582,7 @@ private fun CastActionSheet(state: MuvioUiState, vm: MuvioViewModel) {
                     OutlinedButton(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("Muvio Stream URL", url))
+                            cm?.setPrimaryClip(ClipData.newPlainText("Vesper Stream URL", url))
                             vm.showToast("已复制视频流直链")
                         },
                         shape = RoundedCornerShape(12.dp),

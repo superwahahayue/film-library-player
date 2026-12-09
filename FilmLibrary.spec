@@ -28,7 +28,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='Muvio',
+    name='Vesper',
     console=False,
     upx=False,
     icon=str(project / 'icon.ico'),

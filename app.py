@@ -1370,7 +1370,7 @@ class Library(QObject):
         if self.playing and not self.playing.get('local'):
             url = http_url(self.playing.get('address', ''))
             if url:
-                return url, str(self.playing.get('title') or 'Muvio')
+                return url, str(self.playing.get('title') or 'Vesper')
         if self.film and 0 <= self.line_index < len(self.lines):
             episodes = self.lines[self.line_index][1]
             if 0 <= self.episode_index < len(episodes):
@@ -2591,7 +2591,7 @@ def create_engine(application, settings_path=DATA):
 
 def main():
     application = QGuiApplication(sys.argv)
-    application.setApplicationName('幕影 Muvio')
+    application.setApplicationName('Vesper')
     application.setWindowIcon(QIcon(str(HERE / 'icon.ico')))
     engine, library = create_engine(application)
     return application.exec()

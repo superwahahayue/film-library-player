@@ -81,7 +81,7 @@ object DlnaCaster {
             val xml = runCatching {
                 val req = Request.Builder()
                     .url(loc)
-                    .header("User-Agent", "Muvio-DLNA/1.0")
+                    .header("User-Agent", "Vesper-DLNA/1.0")
                     .build()
                 dlnaClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
@@ -181,7 +181,7 @@ object DlnaCaster {
         val req = Request.Builder()
             .url(controlUrl)
             .header("SOAPAction", "\"$AV_TRANSPORT_NS#$action\"")
-            .header("User-Agent", "Muvio-DLNA/1.0")
+            .header("User-Agent", "Vesper-DLNA/1.0")
             .post(envelope.toRequestBody(xmlMediaType))
             .build()
         dlnaClient.newCall(req).execute().use { resp ->
@@ -199,7 +199,7 @@ object DlnaCaster {
             append("xmlns:dc=\"http://purl.org/dc/elements/1.1/\" ")
             append("xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">")
             append("<item id=\"0\" parentID=\"-1\" restricted=\"1\">")
-            append("<dc:title>${escapeXml(title.ifBlank { "Muvio Video" })}</dc:title>")
+            append("<dc:title>${escapeXml(title.ifBlank { "Vesper Video" })}</dc:title>")
             append("<upnp:class>object.item.videoItem</upnp:class>")
             append("<res protocolInfo=\"http-get:*:$mime:*\">${escapeXml(url)}</res>")
             append("</item></DIDL-Lite>")

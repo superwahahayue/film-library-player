@@ -8,7 +8,7 @@ Popup {
     objectName: "sourceSheet"
     FileDialog {
         id: exportBackupDialog
-        title: "导出幕影配置备份"
+        title: "导出 Vesper 配置备份"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "json"
         nameFilters: ["JSON 备份 (*.json)"]
@@ -16,7 +16,7 @@ Popup {
     }
     FileDialog {
         id: importBackupDialog
-        title: "导入幕影配置备份"
+        title: "导入 Vesper 配置备份"
         nameFilters: ["JSON 备份 (*.json)", "所有文件 (*)"]
         onAccepted: library.importConfig(selectedFile)
     }
