@@ -12,6 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -51,11 +53,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
@@ -92,10 +98,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -159,13 +168,14 @@ fun PlayerScreen(
     val mainActivity = context as? MainActivity
     val lifecycleOwner = context as? LifecycleOwner
     val window = activity?.window
+    val haptic = LocalHapticFeedback.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val inPip = mainActivity?.inPipMode == true
 
     var controlsVisible by remember { mutableStateOf(false) }
     var controlsTick by remember { mutableIntStateOf(0) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-    var gestureFeedback by remember { mutableStateOf<String?>(null) }
+    var gestureHud by remember { mutableStateOf<GestureHud?>(null) }
     var speed by remember { mutableFloatStateOf(1.0f) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var boostPercent by remember { mutableIntStateOf(100) }
@@ -278,7 +288,9 @@ fun PlayerScreen(
             val loaded = SubtitleCues.load(context, uri)
             subtitleCues = loaded
             subtitleOffsetMs = 0L
-            gestureFeedback = if (loaded.isNotEmpty()) "已加载外挂字幕（${loaded.size} 条）" else "未能解析该字幕文件（支持 .srt / .vtt）"
+            gestureHud = GestureHud.Message(
+                if (loaded.isNotEmpty()) "已加载外挂字幕（${loaded.size} 条）" else "未能解析该字幕文件（支持 .srt / .vtt）"
+            )
         }
     }
 
@@ -349,10 +361,10 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(gestureFeedback) {
-        if (gestureFeedback != null && gestureFeedback!!.startsWith("已加载") || gestureFeedback?.startsWith("未能解析") == true) {
-            delay(1800)
-            gestureFeedback = null
+    LaunchedEffect(gestureHud) {
+        if (gestureHud is GestureHud.Message) {
+            delay(1600)
+            gestureHud = null
         }
     }
 
@@ -553,7 +565,7 @@ fun PlayerScreen(
                             }
                         },
                         getBaseSpeed = { latestSpeed },
-                        showFeedback = { gestureFeedback = it },
+                        showHud = { gestureHud = it },
                     )
                     setOnTouchListener(gestures)
                     addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -577,7 +589,13 @@ fun PlayerScreen(
             },
         )
 
-        // External .srt / .vtt subtitle overlay with instant ±0.5s offset & font scaling.
+        val animatedOverlayBottom by animateDpAsState(
+            targetValue = if (inPip) 8.dp else if (controlsVisible && !locked) 114.dp else 24.dp,
+            animationSpec = tween(durationMillis = 200),
+            label = "player_overlay_bottom",
+        )
+
+        // External .srt / .vtt subtitle overlay with smooth vertical lift animation.
         if (activeSubtitleText.isNotEmpty()) {
             Surface(
                 color = Color(0xBF090B0F),
@@ -587,7 +605,7 @@ fun PlayerScreen(
                     .padding(
                         start = 20.dp,
                         end = 20.dp,
-                        bottom = if (inPip) 8.dp else if (controlsVisible && !locked) 114.dp else 22.dp,
+                        bottom = animatedOverlayBottom,
                     ),
             ) {
                 Text(
@@ -602,7 +620,45 @@ fun PlayerScreen(
             }
         }
 
-        if (!inPip && (isBuffering || autoFailoverBusy) && playbackError == null && gestureFeedback == null) {
+        // Center Frosted-Glass Play / Pause button for effortless one-handed control.
+        val showCenterPlayPause = !inPip && controlsVisible && !locked &&
+            !showEpisodeDrawer && !showSettingsDrawer &&
+            !isBuffering && !autoFailoverBusy && playbackError == null &&
+            (gestureHud == null || gestureHud is GestureHud.SpeedBoost)
+        AnimatedVisibility(
+            visible = showCenterPlayPause,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x9E10131B))
+                    .border(1.dp, Color(0x38FFFFFF), CircleShape)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
+                        } else {
+                            if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0L)
+                            exoPlayer.play()
+                        }
+                        keepControlsAlive()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isPlaying) "暂停" else "播放",
+                    tint = MuvioColors.Accent,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+        }
+
+        if (!inPip && (isBuffering || autoFailoverBusy) && playbackError == null && gestureHud == null) {
             Surface(
                 modifier = Modifier.align(Alignment.Center),
                 color = Color(0xCC090A0E),
@@ -627,21 +683,158 @@ fun PlayerScreen(
             }
         }
 
+        // Rich visual Gesture HUD overlays (Brightness/Volume bars, Top 2x Speed Pill, Side ±10s Ripple, Drag Seek Card).
         if (!inPip) {
-            gestureFeedback?.let { feedback ->
-                Surface(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = Color(0xD9090A0E),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Text(
-                        text = feedback,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                        color = MuvioColors.Text,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+            when (val hud = gestureHud) {
+                is GestureHud.Brightness -> {
+                    PlayerLevelHud(
+                        icon = Icons.Default.Brightness6,
+                        percent = hud.percent,
+                        modifier = Modifier.align(Alignment.Center),
                     )
                 }
+                is GestureHud.Volume -> {
+                    PlayerLevelHud(
+                        icon = if (hud.percent <= 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        percent = hud.percent,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+                is GestureHud.SpeedBoost -> {
+                    val pillShape = RoundedCornerShape(999.dp)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 18.dp)
+                            .clip(pillShape)
+                            .background(Color(0xDC11141C))
+                            .border(1.dp, MuvioColors.Accent.copy(alpha = 0.55f), pillShape)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FastForward,
+                            contentDescription = null,
+                            tint = MuvioColors.Accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "${hud.label} 倍速播放中",
+                            color = MuvioColors.Text,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                is GestureHud.DoubleTapSeek -> {
+                    Box(
+                        modifier = Modifier
+                            .align(if (hud.forward) Alignment.CenterEnd else Alignment.CenterStart)
+                            .padding(horizontal = 42.dp)
+                            .size(86.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xB811141C))
+                            .border(1.dp, MuvioColors.Accent.copy(alpha = 0.42f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (hud.forward) Icons.Default.FastForward else Icons.Default.FastRewind,
+                                contentDescription = null,
+                                tint = MuvioColors.Accent,
+                                modifier = Modifier.size(26.dp),
+                            )
+                            Text(
+                                text = if (hud.forward) "+${hud.seconds}s" else "-${hud.seconds}s",
+                                color = MuvioColors.Text,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+                is GestureHud.DragSeek -> {
+                    val cardShape = RoundedCornerShape(14.dp)
+                    val ratio = if (hud.durationMs > 0L) (hud.targetMs.toFloat() / hud.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    val deltaText = if (hud.deltaSec >= 0L) "+${hud.deltaSec}s" else "${hud.deltaSec}s"
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .widthIn(min = 196.dp)
+                            .clip(cardShape)
+                            .background(Color(0xDE10131B))
+                            .border(1.dp, MuvioColors.LineStrong, cardShape)
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = formatPlayerMs(hud.targetMs),
+                                color = MuvioColors.Accent,
+                                fontSize = 16.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "/ ${formatPlayerMs(hud.durationMs)}",
+                                color = MuvioColors.Muted,
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0x38FFFFFF)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(ratio)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MuvioColors.Accent),
+                            )
+                        }
+                        Text(
+                            text = deltaText,
+                            color = MuvioColors.Text,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                is GestureHud.Message -> {
+                    val msgShape = RoundedCornerShape(999.dp)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .clip(msgShape)
+                            .background(Color(0xD90E1117))
+                            .border(1.dp, MuvioColors.LineStrong, msgShape)
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = hud.text,
+                            color = MuvioColors.Text,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                null -> Unit
             }
         }
 
@@ -731,7 +924,7 @@ fun PlayerScreen(
                 .align(Alignment.BottomStart)
                 .displayCutoutPadding()
                 .navigationBarsPadding()
-                .padding(start = 16.dp, bottom = if (controlsVisible) 114.dp else 22.dp),
+                .padding(start = 16.dp, bottom = animatedOverlayBottom),
         ) {
             val pillShape = RoundedCornerShape(999.dp)
             Surface(
@@ -749,10 +942,11 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 val next = (exoPlayer.currentPosition + 85_000L).coerceAtMost((durationMs - 1000L).coerceAtLeast(0L))
                                 exoPlayer.seekTo(next)
                                 skipIntroDismissed = true
-                                gestureFeedback = "已跳过片头 +85s"
+                                gestureHud = GestureHud.Message("已跳过片头 +85s")
                             }
                             .padding(vertical = 4.dp, horizontal = 2.dp),
                     ) {
@@ -781,7 +975,7 @@ fun PlayerScreen(
                 .align(Alignment.BottomEnd)
                 .displayCutoutPadding()
                 .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = if (controlsVisible) 114.dp else 22.dp),
+                .padding(end = 16.dp, bottom = animatedOverlayBottom),
         ) {
             val nextEpName = media.episodes.getOrNull(media.currentEpisodeIdx + 1)?.name ?: "下一集"
             val remainSec = ((remainingMs + 999L) / 1000L).toInt()
@@ -847,6 +1041,7 @@ fun PlayerScreen(
                     .background(Color(0xD9191D26))
                     .border(1.dp, MuvioColors.Accent.copy(alpha = 0.45f), pillShape)
                     .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         locked = false
                         lockHintVisible = false
                         keepControlsAlive()
@@ -928,6 +1123,7 @@ fun PlayerScreen(
                 }
                 IconButton(
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         locked = true
                         controlsVisible = false
                         showEpisodeDrawer = false
@@ -1448,10 +1644,11 @@ fun PlayerScreen(
                     if (durationMs > 120_000L) {
                         OutlinedButton(
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 val next = (exoPlayer.currentPosition + 85_000L).coerceAtMost((durationMs - 1000L).coerceAtLeast(0L))
                                 exoPlayer.seekTo(next)
                                 showSettingsDrawer = false
-                                gestureFeedback = "已跳过片头 +85s"
+                                gestureHud = GestureHud.Message("已跳过片头 +85s")
                             },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, MuvioColors.LineStrong),
@@ -1467,6 +1664,58 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerLevelHud(
+    icon: ImageVector,
+    percent: Int,
+    modifier: Modifier = Modifier,
+) {
+    val safePct = percent.coerceIn(0, 100)
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0xDE10131B))
+            .border(1.dp, MuvioColors.LineStrong, shape)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MuvioColors.Accent,
+            modifier = Modifier.size(19.dp),
+        )
+        Box(
+            modifier = Modifier
+                .width(108.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0x38FFFFFF)),
+        ) {
+            if (safePct > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(safePct / 100f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MuvioColors.Accent),
+                )
+            }
+        }
+        Text(
+            text = "$safePct%",
+            color = MuvioColors.Text,
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.width(34.dp),
+            textAlign = TextAlign.End,
+        )
     }
 }
 

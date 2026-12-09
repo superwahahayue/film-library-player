@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.provider.Settings
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -18,6 +19,15 @@ import androidx.media3.ui.PlayerView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal sealed interface GestureHud {
+    data class Brightness(val percent: Int) : GestureHud
+    data class Volume(val percent: Int) : GestureHud
+    data class SpeedBoost(val label: String) : GestureHud
+    data class DoubleTapSeek(val forward: Boolean, val seconds: Int = 10) : GestureHud
+    data class DragSeek(val targetMs: Long, val durationMs: Long, val deltaSec: Long) : GestureHud
+    data class Message(val text: String) : GestureHud
+}
+
 @OptIn(UnstableApi::class)
 internal class PlaybackTouchListener(
     private val view: PlayerView,
@@ -27,7 +37,7 @@ internal class PlaybackTouchListener(
     private val onToggleControls: () -> Unit,
     private val onPinchZoom: (zoomToFill: Boolean) -> Unit,
     private val getBaseSpeed: () -> Float,
-    private val showFeedback: (String?) -> Unit,
+    private val showHud: (GestureHud?) -> Unit,
 ) : View.OnTouchListener {
     private enum class Gesture { Pending, Ignored, SpeedBoost, Seek, Adjust, Pinch }
 
@@ -47,7 +57,7 @@ internal class PlaybackTouchListener(
     private var cumulativeScale = 1f
     private var pinchHandled = false
 
-    private val clearFeedbackRunnable = Runnable { showFeedback(null) }
+    private val clearFeedbackRunnable = Runnable { showHud(null) }
 
     private val startSpeedBoost = Runnable {
         if (isLocked() || gesture != Gesture.Pending) return@Runnable
@@ -59,9 +69,10 @@ internal class PlaybackTouchListener(
         speedBoostActive = true
         cancelDetector()
         player.playbackParameters = PlaybackParameters(boost)
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         view.removeCallbacks(clearFeedbackRunnable)
         val label = if (boost % 1.0f == 0f) "${boost.toInt()}x" else "%.1fx".format(boost)
-        showFeedback("$label 倍速播放")
+        showHud(GestureHud.SpeedBoost(label))
     }
 
     private val scaleDetector = ScaleGestureDetector(
@@ -84,11 +95,13 @@ internal class PlaybackTouchListener(
                 if (cumulativeScale > 1.12f) {
                     pinchHandled = true
                     onPinchZoom(true)
-                    flashFeedback("画面铺满")
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    flashHud(GestureHud.Message("画面铺满"))
                 } else if (cumulativeScale < 0.88f) {
                     pinchHandled = true
                     onPinchZoom(false)
-                    flashFeedback("适应屏幕")
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    flashHud(GestureHud.Message("适应屏幕"))
                 }
                 return true
             }
@@ -119,24 +132,27 @@ internal class PlaybackTouchListener(
                 val ratio = e.x / width
                 if (ratio < 0.30f || ratio > 0.70f) {
                     if (player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
-                        val delta = if (ratio < 0.30f) -10_000L else 10_000L
+                        val forward = ratio > 0.70f
+                        val delta = if (forward) 10_000L else -10_000L
                         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                         val next = (player.currentPosition + delta).let { pos ->
                             if (dur != null) pos.coerceIn(0L, dur) else pos.coerceAtLeast(0L)
                         }
                         player.seekTo(next)
-                        flashFeedback(if (delta < 0L) "快退 10 秒" else "快进 10 秒")
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        flashHud(GestureHud.DoubleTapSeek(forward = forward, seconds = 10))
                     }
                 } else {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     if (player.isPlaying) {
                         player.pause()
-                        flashFeedback("已暂停")
+                        flashHud(GestureHud.Message("已暂停"))
                     } else {
                         if (player.playbackState == Player.STATE_ENDED) {
                             player.seekTo(0L)
                         }
                         player.play()
-                        flashFeedback("继续播放")
+                        flashHud(GestureHud.Message("继续播放"))
                     }
                 }
                 return true
@@ -213,7 +229,7 @@ internal class PlaybackTouchListener(
                 view.removeCallbacks(startSpeedBoost)
                 restoreSpeedIfNeeded()
                 if (gesture == Gesture.Seek || gesture == Gesture.Adjust) {
-                    showFeedback(null)
+                    showHud(null)
                 }
                 gesture = Gesture.Pinch
                 cancelDetector()
@@ -224,12 +240,12 @@ internal class PlaybackTouchListener(
                 when (gesture) {
                     Gesture.Seek -> {
                         view.player?.seekTo(seekTargetPos)
-                        showFeedback(null)
+                        showHud(null)
                     }
-                    Gesture.Adjust -> showFeedback(null)
+                    Gesture.Adjust -> showHud(null)
                     Gesture.SpeedBoost -> {
                         restoreSpeedIfNeeded()
-                        showFeedback(null)
+                        showHud(null)
                     }
                     Gesture.Pending -> detector.onTouchEvent(event)
                     else -> Unit
@@ -252,7 +268,7 @@ internal class PlaybackTouchListener(
         gesture = Gesture.Ignored
         lockedTapCandidate = false
         pinchHandled = false
-        showFeedback(null)
+        showHud(null)
     }
 
     private fun restoreSpeedIfNeeded() {
@@ -261,10 +277,10 @@ internal class PlaybackTouchListener(
         view.player?.playbackParameters = PlaybackParameters(getBaseSpeed())
     }
 
-    private fun flashFeedback(message: String) {
+    private fun flashHud(hud: GestureHud) {
         view.removeCallbacks(clearFeedbackRunnable)
-        showFeedback(message)
-        view.postDelayed(clearFeedbackRunnable, 900L)
+        showHud(hud)
+        view.postDelayed(clearFeedbackRunnable, 850L)
     }
 
     private fun cancelDetector() {
@@ -291,9 +307,8 @@ internal class PlaybackTouchListener(
         val deltaMs = ((dx / width) * spanMs).toLong()
         seekTargetPos = (seekStartPos + deltaMs).coerceIn(0L, seekDuration)
         val diffSec = ((seekTargetPos - seekStartPos) / 1000L)
-        val sign = if (diffSec >= 0L) "+${diffSec}s" else "${diffSec}s"
         view.removeCallbacks(clearFeedbackRunnable)
-        showFeedback("${formatTime(seekTargetPos)} / ${formatTime(seekDuration)}  ($sign)")
+        showHud(GestureHud.DragSeek(targetMs = seekTargetPos, durationMs = seekDuration, deltaSec = diffSec))
     }
 
     private fun beginAdjustment(): Boolean {
@@ -322,14 +337,6 @@ internal class PlaybackTouchListener(
             (volume * 100f / maxVolume).roundToInt()
         }
         view.removeCallbacks(clearFeedbackRunnable)
-        showFeedback(if (leftSide) "亮度 $percent%" else "音量 $percent%")
-    }
-
-    private fun formatTime(ms: Long): String {
-        val totalSec = (ms / 1000L).coerceAtLeast(0L)
-        val h = totalSec / 3600
-        val m = (totalSec % 3600) / 60
-        val s = totalSec % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        showHud(if (leftSide) GestureHud.Brightness(percent) else GestureHud.Volume(percent))
     }
 }
