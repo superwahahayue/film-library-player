@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Muvio"
+rootProject.name = "Vesper"
 include(":app")
