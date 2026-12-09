@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -61,8 +64,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,19 +94,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -150,94 +156,113 @@ fun MuvioApp(vm: MuvioViewModel) {
             Scaffold(
                 containerColor = MuvioColors.Canvas,
                 topBar = {
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MuvioColors.Canvas),
-                        title = {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                MuvioYMark(modifier = Modifier.size(26.dp))
-                                Text("幕影", color = MuvioColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                                Text("Muvio", color = MuvioColors.Subdued, fontSize = 12.sp)
-                            }
-                        },
-                        actions = {
-                            val modeShape = RoundedCornerShape(999.dp)
-                            Surface(
-                                color = if (state.adultMode) MuvioColors.AccentSoft else MuvioColors.Elevated,
-                                shape = modeShape,
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .then(
-                                        if (state.adultMode) Modifier.border(1.dp, MuvioColors.Accent.copy(alpha = 0.55f), modeShape)
-                                        else Modifier.border(1.dp, MuvioColors.Line, modeShape)
-                                    ),
-                                onClick = { vm.setAdultMode(!state.adultMode) },
-                            ) {
-                                Text(
-                                    text = if (state.adultMode) "完整模式" else "普通模式",
-                                    color = if (state.adultMode) MuvioColors.Accent else MuvioColors.Muted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                            IconButton(onClick = { showLinkDialog = true }) {
-                                Icon(Icons.Default.Link, contentDescription = "播放链接", tint = MuvioColors.Muted)
-                            }
-                        },
-                    )
-                },
-                bottomBar = {
-                    NavigationBar(containerColor = MuvioColors.Rail) {
-                        val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MuvioColors.Accent,
-                            selectedTextColor = MuvioColors.Accent,
-                            indicatorColor = MuvioColors.AccentSoft,
-                            unselectedIconColor = MuvioColors.Subdued,
-                            unselectedTextColor = MuvioColors.Subdued,
-                        )
-                        NavigationBarItem(
-                            selected = tab == 0,
-                            onClick = { tab = 0 },
-                            icon = { Icon(Icons.Default.Search, contentDescription = "片库") },
-                            label = { Text("片库") },
-                            colors = navColors,
-                        )
-                        NavigationBarItem(
-                            selected = tab == 1,
-                            onClick = { tab = 1 },
-                            icon = { Icon(Icons.Default.Layers, contentDescription = "片源") },
-                            label = { Text("片源") },
-                            colors = navColors,
-                        )
-                        NavigationBarItem(
-                            selected = tab == 2,
-                            onClick = {
-                                tab = 2
-                                vm.refreshDownloads()
-                            },
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (activeDownloadCount > 0) {
-                                            Badge(
-                                                containerColor = MuvioColors.Accent,
-                                                contentColor = MuvioColors.AccentInk,
-                                            ) {
-                                                Text(
-                                                    text = if (activeDownloadCount > 99) "99+" else "$activeDownloadCount",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Default.Download, contentDescription = "下载")
+                    Column {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MuvioColors.Canvas),
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    MuvioYMark(modifier = Modifier.size(25.dp))
+                                    Text("幕影", color = MuvioColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                                    Text("Muvio", color = MuvioColors.Subdued, fontSize = 12.sp)
                                 }
                             },
-                            label = { Text("下载") },
-                            colors = navColors,
+                            actions = {
+                                val modeShape = RoundedCornerShape(999.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .clip(modeShape)
+                                        .background(if (state.adultMode) MuvioColors.AccentSoft else MuvioColors.Panel)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (state.adultMode) MuvioColors.Accent.copy(alpha = 0.55f) else MuvioColors.LineStrong,
+                                            shape = modeShape,
+                                        )
+                                        .clickable { vm.setAdultMode(!state.adultMode) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (state.adultMode) MuvioColors.Accent else MuvioColors.Subdued),
+                                    )
+                                    Text(
+                                        text = if (state.adultMode) "完整模式" else "普通模式",
+                                        color = if (state.adultMode) MuvioColors.Accent else MuvioColors.Muted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                                IconButton(onClick = { showLinkDialog = true }) {
+                                    Icon(Icons.Default.Link, contentDescription = "播放链接", tint = MuvioColors.Muted, modifier = Modifier.size(21.dp))
+                                }
+                            },
                         )
+                        HorizontalDivider(color = MuvioColors.Line)
+                    }
+                },
+                bottomBar = {
+                    Column {
+                        HorizontalDivider(color = MuvioColors.Line)
+                        NavigationBar(
+                            containerColor = MuvioColors.Rail,
+                            tonalElevation = 0.dp,
+                        ) {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MuvioColors.Accent,
+                                selectedTextColor = MuvioColors.Accent,
+                                indicatorColor = MuvioColors.AccentSoft,
+                                unselectedIconColor = MuvioColors.Subdued,
+                                unselectedTextColor = MuvioColors.Subdued,
+                            )
+                            NavigationBarItem(
+                                selected = tab == 0,
+                                onClick = { tab = 0 },
+                                icon = { Icon(Icons.Default.Search, contentDescription = "片库") },
+                                label = { Text("片库", fontSize = 11.sp) },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = tab == 1,
+                                onClick = { tab = 1 },
+                                icon = { Icon(Icons.Default.Layers, contentDescription = "片源") },
+                                label = { Text("片源", fontSize = 11.sp) },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = tab == 2,
+                                onClick = {
+                                    tab = 2
+                                    vm.refreshDownloads()
+                                },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (activeDownloadCount > 0) {
+                                                Badge(
+                                                    containerColor = MuvioColors.Accent,
+                                                    contentColor = MuvioColors.AccentInk,
+                                                ) {
+                                                    Text(
+                                                        text = if (activeDownloadCount > 99) "99+" else "$activeDownloadCount",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(Icons.Default.Download, contentDescription = "下载")
+                                    }
+                                },
+                                label = { Text("下载", fontSize = 11.sp) },
+                                colors = navColors,
+                            )
+                        }
                     }
                 },
             ) { innerPadding ->
@@ -281,13 +306,14 @@ fun MuvioApp(vm: MuvioViewModel) {
         AlertDialog(
             onDismissRequest = { showLinkDialog = false },
             containerColor = MuvioColors.Panel,
-            title = { Text("播放视频链接", color = MuvioColors.Text) },
+            title = { Text("播放视频链接", color = MuvioColors.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(
                     value = urlText,
                     onValueChange = { urlText = it },
-                    placeholder = { Text("粘贴 HTTP(S) MP4 或 .m3u8 地址", color = MuvioColors.Subdued) },
+                    placeholder = { Text("粘贴 HTTP(S) MP4 或 .m3u8 地址", color = MuvioColors.Subdued, fontSize = 13.sp) },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     colors = textFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -298,13 +324,86 @@ fun MuvioApp(vm: MuvioViewModel) {
                         showLinkDialog = false
                         vm.playDirectUrl(urlText)
                     },
+                    shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MuvioColors.Accent, contentColor = MuvioColors.AccentInk),
-                ) { Text("播放") }
+                ) { Text("播放", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showLinkDialog = false }) { Text("取消", color = MuvioColors.Muted) }
             },
         )
+    }
+}
+
+@Composable
+private fun MuvioChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 999.dp,
+    fontSizeSp: Int = 12,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) MuvioColors.AccentSoft else MuvioColors.Panel)
+            .border(
+                width = 1.dp,
+                color = if (selected) MuvioColors.Accent.copy(alpha = 0.68f) else MuvioColors.Line,
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = if (selected) MuvioColors.Accent else MuvioColors.Muted,
+            fontSize = fontSizeSp.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PosterThumbnail(
+    poster: String,
+    title: String,
+    width: Dp,
+    height: Dp,
+    cornerRadius: Dp = 9.dp,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = Modifier
+            .size(width = width, height = height)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(MuvioColors.Elevated, MuvioColors.Canvas),
+                )
+            )
+            .border(1.dp, MuvioColors.Line, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Movie,
+            contentDescription = null,
+            tint = MuvioColors.Subdued.copy(alpha = 0.55f),
+            modifier = Modifier.size((width.value * 0.42f).coerceIn(18f, 30f).dp),
+        )
+        if (poster.isNotBlank()) {
+            AsyncImage(
+                model = poster,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 
@@ -395,51 +494,90 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
         vm.runSearch()
     }
 
+    var searchFocused by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
     ) {
+        Spacer(Modifier.height(10.dp))
+        val searchShape = RoundedCornerShape(14.dp)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(searchShape)
+                .background(MuvioColors.Panel)
+                .border(
+                    width = 1.dp,
+                    color = if (searchFocused) MuvioColors.Accent.copy(alpha = 0.72f) else MuvioColors.LineStrong,
+                    shape = searchShape,
+                )
+                .padding(start = 12.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = { vm.setQuery(it) },
-                placeholder = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = if (searchFocused) MuvioColors.Accent else MuvioColors.Subdued,
+                modifier = Modifier.size(18.dp),
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (state.query.isEmpty()) {
                     Text(
-                        if (state.adultMode) "搜索片名或番号（如 ABC-123）" else "搜索电影、剧集或动漫",
+                        text = if (state.adultMode) "搜索片名或番号（如 ABC-123）" else "搜索电影、剧集或动漫",
                         color = MuvioColors.Subdued,
                         fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                colors = textFieldColors(),
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { vm.clearSearch() }) {
-                            Icon(Icons.Default.Close, contentDescription = "清空", tint = MuvioColors.Muted)
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
-                modifier = Modifier.weight(1f),
-            )
+                }
+                BasicTextField(
+                    value = state.query,
+                    onValueChange = { vm.setQuery(it) },
+                    singleLine = true,
+                    textStyle = TextStyle(color = MuvioColors.Text, fontSize = 14.sp),
+                    cursorBrush = SolidColor(MuvioColors.Accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { searchFocused = it.isFocused },
+                )
+            }
+            if (state.query.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable { vm.clearSearch() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "清空",
+                        tint = MuvioColors.Muted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
             Button(
                 onClick = triggerSearch,
-                shape = RoundedCornerShape(24.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MuvioColors.Accent, contentColor = MuvioColors.AccentInk),
+                modifier = Modifier.height(34.dp),
             ) {
-                Text("搜索", fontWeight = FontWeight.SemiBold)
+                Text("搜索", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -447,25 +585,23 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             availableModes.forEach { mode ->
-                FilterChip(
+                MuvioChip(
+                    text = mode.label,
                     selected = state.searchMode == mode,
                     onClick = {
                         focusManager.clearFocus()
                         keyboard?.hide()
                         vm.setSearchMode(mode)
                     },
-                    label = { Text(mode.label, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MuvioColors.AccentSoft,
-                        selectedLabelColor = MuvioColors.Accent,
-                        containerColor = MuvioColors.Panel,
-                        labelColor = MuvioColors.Muted,
-                    ),
                 )
             }
             Spacer(Modifier.weight(1f))
             if (state.searching || state.searched) {
-                TextButton(onClick = { vm.clearSearch() }) {
+                TextButton(
+                    onClick = { vm.clearSearch() },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(30.dp),
+                ) {
                     Text(if (state.searching) "停止" else "清空", color = MuvioColors.Muted, fontSize = 12.sp)
                 }
             }
@@ -475,7 +611,7 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                    .padding(top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -496,7 +632,7 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
                     if (state.searchErrors > 0) " · ${state.searchErrors} 个源连接失败" else "",
                 color = MuvioColors.Subdued,
                 fontSize = 12.sp,
-                modifier = Modifier.padding(vertical = 4.dp),
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
         }
 
@@ -505,19 +641,14 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp),
+                    .padding(vertical = 4.dp),
             ) {
                 items(resultFilters, key = { it }) { tag ->
-                    FilterChip(
+                    MuvioChip(
+                        text = tag,
                         selected = activeResultFilter == tag,
+                        fontSizeSp = 11,
                         onClick = { resultFilter = tag },
-                        label = { Text(tag, fontSize = 11.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MuvioColors.AccentSoft,
-                            selectedLabelColor = MuvioColors.Accent,
-                            containerColor = MuvioColors.Panel,
-                            labelColor = MuvioColors.Muted,
-                        ),
                     )
                 }
             }
@@ -558,11 +689,50 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
                     )
                 }
             }
+        } else if (!state.searched && state.searchHistory.isEmpty() && state.favorites.isEmpty() && state.history.isEmpty()) {
+            val activeSourceCount = remember(state.sources, state.adultMode) {
+                state.sources.count { it.enabled && (state.adultMode || !CatalogEngine.isAdultSource(it)) }
+            }
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MuvioColors.Panel)
+                            .border(1.dp, MuvioColors.LineStrong, RoundedCornerShape(18.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MuvioYMark(modifier = Modifier.size(34.dp))
+                    }
+                    Text(
+                        "开始探索片库",
+                        color = MuvioColors.Text,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (state.adultMode) {
+                            "已启用 $activeSourceCount 个片源，输入片名或番号立即检索"
+                        } else {
+                            "已启用 $activeSourceCount 个普通片源，输入电影、剧集或动漫名搜索"
+                        },
+                        color = MuvioColors.Subdued,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
             ) {
                 if (!state.searched) {
                     if (state.searchHistory.isNotEmpty()) {
@@ -696,20 +866,17 @@ private fun SearchTab(state: MuvioUiState, vm: MuvioViewModel) {
                                     .clickable { vm.playHistory(rec) },
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                                    modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    if (rec.poster.isNotBlank()) {
-                                        AsyncImage(
-                                            model = rec.poster,
-                                            contentDescription = rec.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(width = 44.dp, height = 60.dp)
-                                                .clip(RoundedCornerShape(8.dp)),
-                                        )
-                                    }
+                                    PosterThumbnail(
+                                        poster = rec.poster,
+                                        title = rec.title,
+                                        width = 44.dp,
+                                        height = 60.dp,
+                                        cornerRadius = 8.dp,
+                                    )
                                     Column(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -797,17 +964,13 @@ private fun FilmResultCard(group: FilmGroup, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (group.poster.isNotBlank()) {
-                AsyncImage(
-                    model = group.poster,
-                    contentDescription = film.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 50.dp, height = 68.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MuvioColors.Elevated),
-                )
-            }
+            PosterThumbnail(
+                poster = group.poster,
+                title = film.title,
+                width = 50.dp,
+                height = 68.dp,
+                cornerRadius = 8.dp,
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = film.title,
@@ -856,6 +1019,7 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
     var batchMode by remember(film.id, state.selectedSourceIdx, lineIdx) { mutableStateOf(false) }
     var batchSelected by remember(film.id, state.selectedSourceIdx, lineIdx) { mutableStateOf(setOf<Int>()) }
     var reverseOrder by remember(film.id, state.selectedSourceIdx, lineIdx) { mutableStateOf(false) }
+    var descExpanded by remember(film.id) { mutableStateOf(false) }
     val safeEpIdx = selectedEpIdx.coerceIn(0, (episodes.size - 1).coerceAtLeast(0))
     val currentEp = episodes.getOrNull(safeEpIdx)
     val orderedEpisodes = remember(episodes, reverseOrder) {
@@ -879,16 +1043,13 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         val poster = film.poster.ifBlank { group.poster }
-                        if (poster.isNotBlank()) {
-                            AsyncImage(
-                                model = poster,
-                                contentDescription = film.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(width = 96.dp, height = 132.dp)
-                                    .clip(RoundedCornerShape(12.dp)),
-                            )
-                        }
+                        PosterThumbnail(
+                            poster = poster,
+                            title = film.title,
+                            width = 92.dp,
+                            height = 128.dp,
+                            cornerRadius = 12.dp,
+                        )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 verticalAlignment = Alignment.Top,
@@ -922,7 +1083,30 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                                 }
                             }
                             if (film.description.isNotBlank()) {
-                                Text(film.description, color = MuvioColors.Muted, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                val canExpand = film.description.length > 68
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (canExpand) Modifier.clickable { descExpanded = !descExpanded } else Modifier),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = film.description,
+                                        color = MuvioColors.Muted,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                        maxLines = if (descExpanded) Int.MAX_VALUE else 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (canExpand) {
+                                        Text(
+                                            text = if (descExpanded) "收起简介" else "展开全部",
+                                            color = MuvioColors.Accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -931,10 +1115,11 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                         Text("切换片源", color = MuvioColors.Subdued, fontSize = 12.sp)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             group.items.forEachIndexed { idx, item ->
-                                FilterChip(
+                                MuvioChip(
+                                    text = item.source.name,
                                     selected = state.selectedSourceIdx == idx,
+                                    cornerRadius = 10.dp,
                                     onClick = { vm.selectSourceInDetail(idx) },
-                                    label = { Text(item.source.name, fontSize = 12.sp) },
                                 )
                             }
                         }
@@ -952,10 +1137,11 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                             Text("播放线路", color = MuvioColors.Subdued, fontSize = 12.sp)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 film.lines.forEachIndexed { idx, line ->
-                                    FilterChip(
+                                    MuvioChip(
+                                        text = line.name,
                                         selected = state.selectedLineIdx == idx,
+                                        cornerRadius = 10.dp,
                                         onClick = { vm.selectLineInDetail(idx) },
-                                        label = { Text(line.name, fontSize = 12.sp) },
                                     )
                                 }
                             }
@@ -1011,37 +1197,39 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                                 val isDownloaded = dlStatus == "已完成"
                                 val isDownloading = dlStatus == "下载中" || dlStatus == "排队中"
                                 val chipShape = RoundedCornerShape(10.dp)
-                                Surface(
-                                    color = if (isSelected) MuvioColors.AccentSoft else MuvioColors.Elevated,
-                                    shape = chipShape,
-                                    modifier = if (isSelected) Modifier.border(1.dp, MuvioColors.Accent, chipShape) else Modifier,
-                                    onClick = {
-                                        if (batchMode) {
-                                            batchSelected = if (epIdx in batchSelected) batchSelected - epIdx else batchSelected + epIdx
-                                        } else {
-                                            selectedEpIdx = epIdx
-                                        }
-                                    },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Text(
-                                            text = (if (isBatchChecked) "✓ " else "") + ep.name,
-                                            color = if (isSelected) MuvioColors.Accent else MuvioColors.Text,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                Row(
+                                    modifier = Modifier
+                                        .clip(chipShape)
+                                        .background(if (isSelected) MuvioColors.AccentSoft else MuvioColors.Elevated)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isSelected) MuvioColors.Accent.copy(alpha = 0.78f) else MuvioColors.Line,
+                                            shape = chipShape,
                                         )
-                                        if (isDownloaded || isDownloading) {
-                                            Text(
-                                                text = if (isDownloaded) "已下" else "下中",
-                                                color = if (isDownloaded) MuvioColors.Ok else MuvioColors.Accent,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
+                                        .clickable {
+                                            if (batchMode) {
+                                                batchSelected = if (epIdx in batchSelected) batchSelected - epIdx else batchSelected + epIdx
+                                            } else {
+                                                selectedEpIdx = epIdx
+                                            }
                                         }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = (if (isBatchChecked) "✓ " else "") + ep.name,
+                                        color = if (isSelected) MuvioColors.Accent else MuvioColors.Text,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                    if (isDownloaded || isDownloading) {
+                                        Text(
+                                            text = if (isDownloaded) "已下" else "下中",
+                                            color = if (isDownloaded) MuvioColors.Ok else MuvioColors.Accent,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
                                     }
                                 }
                             }
@@ -1100,16 +1288,18 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                                 }
                             }
                         } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Button(
                                     onClick = { vm.playEpisode(film, lineIdx, safeEpIdx) },
+                                    shape = RoundedCornerShape(11.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = MuvioColors.Accent, contentColor = MuvioColors.AccentInk),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).height(42.dp),
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = if (episodes.size > 1 && currentEp != null) "播放 ${currentEp.name}" else "立即播放",
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1121,13 +1311,18 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                                         val dlTitle = if (episodes.size <= 1) film.title else "${film.title} - ${ep.name}"
                                         vm.enqueueDownload(dlTitle, ep.url, film.streamReferers[ep.url] ?: film.pageUrl)
                                     },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    shape = RoundedCornerShape(11.dp),
+                                    border = BorderStroke(1.dp, MuvioColors.LineStrong),
+                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = MuvioColors.Elevated),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(42.dp),
                                 ) {
-                                    Icon(Icons.Default.Download, contentDescription = null, tint = MuvioColors.Text, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Download, contentDescription = null, tint = MuvioColors.Text, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = "下载",
                                         color = MuvioColors.Text,
+                                        fontSize = 13.sp,
                                         maxLines = 1,
                                     )
                                 }
@@ -1137,7 +1332,11 @@ private fun FilmDetailSheet(state: MuvioUiState, vm: MuvioViewModel) {
                                         val castTitle = if (episodes.size <= 1) film.title else "${film.title} · ${ep.name}"
                                         vm.openCastSheet(castTitle, ep.url)
                                     },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    shape = RoundedCornerShape(11.dp),
+                                    border = BorderStroke(1.dp, MuvioColors.LineStrong),
+                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = MuvioColors.Elevated),
+                                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(42.dp),
                                 ) {
                                     Icon(Icons.Default.Cast, contentDescription = "投屏或外部播放", tint = MuvioColors.Accent, modifier = Modifier.size(18.dp))
                                 }
@@ -1206,68 +1405,109 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
     val enabledCount = filteredSources.count { it.enabled }
     val hasFailedProbe = state.sourceProbes.values.any { !it.ok }
 
+    var sourceInputFocused by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Spacer(Modifier.height(0.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(
+            MuvioChip(
+                text = "片源 (${visibleSources.size})",
                 selected = subTab == 0,
                 onClick = { subTab = 0 },
-                label = { Text("片源 (${visibleSources.size})", fontSize = 12.sp) },
             )
-            FilterChip(
+            MuvioChip(
+                text = "插件仓库",
                 selected = subTab == 1,
                 onClick = {
                     subTab = 1
                     if (state.repoPlugins.isEmpty()) vm.syncOfficialRepo()
                 },
-                label = { Text("插件仓库", fontSize = 12.sp) },
             )
             Spacer(Modifier.weight(1f))
             if (subTab == 0) {
                 TextButton(
                     onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier.height(30.dp),
                 ) {
                     Text("导入", color = MuvioColors.Muted, fontSize = 12.sp)
                 }
                 TextButton(
                     onClick = { exportBackupLauncher.launch("muvio-backup.json") },
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier.height(30.dp),
                 ) {
-                    Text("导出", color = MuvioColors.Accent, fontSize = 12.sp)
+                    Text("导出", color = MuvioColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             } else {
-                IconButton(onClick = { vm.syncOfficialRepo() }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "刷新仓库", tint = MuvioColors.Accent)
+                IconButton(onClick = { vm.syncOfficialRepo() }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Refresh, contentDescription = "刷新仓库", tint = MuvioColors.Accent, modifier = Modifier.size(20.dp))
                 }
             }
         }
 
         if (subTab == 0) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("粘贴 MacCMS 地址或 JSON 清单", color = MuvioColors.Subdued, fontSize = 12.sp) },
-                    singleLine = true,
-                    colors = textFieldColors(),
+            val addShape = RoundedCornerShape(14.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(addShape)
+                    .background(MuvioColors.Panel)
+                    .border(
+                        width = 1.dp,
+                        color = if (sourceInputFocused) MuvioColors.Accent.copy(alpha = 0.72f) else MuvioColors.LineStrong,
+                        shape = addShape,
+                    )
+                    .padding(start = 12.dp, end = 5.dp),
+            ) {
+                Box(
                     modifier = Modifier.weight(1f),
-                )
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (input.isEmpty()) {
+                        Text(
+                            "粘贴 MacCMS 地址或 JSON 清单",
+                            color = MuvioColors.Subdued,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = MuvioColors.Text, fontSize = 13.sp),
+                        cursorBrush = SolidColor(MuvioColors.Accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { sourceInputFocused = it.isFocused },
+                    )
+                }
                 Button(
                     onClick = {
                         vm.addSourceInput(input)
                         input = ""
                     },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MuvioColors.Accent, contentColor = MuvioColors.AccentInk),
+                    modifier = Modifier.height(34.dp),
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "添加")
+                    Icon(Icons.Default.Add, contentDescription = "添加", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text("添加", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -1277,16 +1517,11 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     items(categories, key = { it }) { cat ->
-                        FilterChip(
+                        MuvioChip(
+                            text = cat,
                             selected = activeCategory == cat,
+                            fontSizeSp = 11,
                             onClick = { selectedCategory = cat },
-                            label = { Text(cat, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MuvioColors.AccentSoft,
-                                selectedLabelColor = MuvioColors.Accent,
-                                containerColor = MuvioColors.Panel,
-                                labelColor = MuvioColors.Muted,
-                            ),
                         )
                     }
                 }
@@ -1346,7 +1581,7 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                 items(filteredSources, key = { it.url }) { src ->
                     val probe = state.sourceProbes[src.url]
-                    val cardShape = RoundedCornerShape(12.dp)
+                    val cardShape = RoundedCornerShape(14.dp)
                     Surface(
                         color = MuvioColors.Panel,
                         shape = cardShape,
@@ -1355,7 +1590,7 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
                             .border(1.dp, MuvioColors.Line, cardShape),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1399,10 +1634,20 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
                             Switch(
                                 checked = src.enabled,
                                 onCheckedChange = { vm.toggleSource(src.url) },
-                                colors = SwitchDefaults.colors(checkedThumbColor = MuvioColors.AccentInk, checkedTrackColor = MuvioColors.Accent),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MuvioColors.AccentInk,
+                                    checkedTrackColor = MuvioColors.Accent,
+                                    uncheckedThumbColor = MuvioColors.Muted,
+                                    uncheckedTrackColor = MuvioColors.Elevated,
+                                    uncheckedBorderColor = MuvioColors.LineStrong,
+                                ),
+                                modifier = Modifier.scale(0.84f),
                             )
-                            IconButton(onClick = { vm.removeSource(src.url) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "移除", tint = MuvioColors.Subdued)
+                            IconButton(
+                                onClick = { vm.removeSource(src.url) },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "移除", tint = MuvioColors.Subdued, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -1416,24 +1661,34 @@ private fun SourcesTab(state: MuvioUiState, vm: MuvioViewModel) {
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                     items(state.repoPlugins, key = { it.id }) { entry ->
-                        Surface(color = MuvioColors.Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        val pluginShape = RoundedCornerShape(14.dp)
+                        Surface(
+                            color = MuvioColors.Panel,
+                            shape = pluginShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MuvioColors.Line, pluginShape),
+                        ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text("${entry.name}  v${entry.version}", color = MuvioColors.Text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                                     Text(entry.description, color = MuvioColors.Subdued, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 Button(
                                     onClick = { vm.installPlugin(entry) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (entry.installed) MuvioColors.Elevated else MuvioColors.Accent,
                                         contentColor = if (entry.installed) MuvioColors.Text else MuvioColors.AccentInk,
                                     ),
+                                    modifier = Modifier.height(34.dp),
                                 ) {
-                                    Text(if (entry.installed) "重装" else "安装", fontSize = 12.sp)
+                                    Text(if (entry.installed) "重装" else "安装", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1611,11 +1866,13 @@ private fun DownloadItemCard(rec: DownloadRecord, vm: MuvioViewModel) {
         shape = cardShape,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, borderColor, cardShape),
+            .clip(cardShape)
+            .border(1.dp, borderColor, cardShape)
+            .then(if (rec.canPlay) Modifier.clickable { vm.playDownload(rec) } else Modifier),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isDone) 8.dp else 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1646,32 +1903,34 @@ private fun DownloadItemCard(rec: DownloadRecord, vm: MuvioViewModel) {
                 }
             }
 
-            if (isDownloading && rec.progress < 0) {
-                LinearProgressIndicator(
-                    color = MuvioColors.Accent,
-                    trackColor = MuvioColors.Elevated,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(barShape),
-                )
-            } else {
-                val fraction = if (isDone) 1f else (rec.progress.coerceIn(0, 100) / 100f)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(barShape)
-                        .background(MuvioColors.Elevated),
-                ) {
-                    if (fraction > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(fraction)
-                                .clip(barShape)
-                                .background(barColor),
-                        )
+            if (!isDone) {
+                if (isDownloading && rec.progress < 0) {
+                    LinearProgressIndicator(
+                        color = MuvioColors.Accent,
+                        trackColor = MuvioColors.Elevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(barShape),
+                    )
+                } else {
+                    val fraction = rec.progress.coerceIn(0, 100) / 100f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(barShape)
+                            .background(MuvioColors.Elevated),
+                    ) {
+                        if (fraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fraction)
+                                    .clip(barShape)
+                                    .background(barColor),
+                            )
+                        }
                     }
                 }
             }
@@ -1723,12 +1982,12 @@ private fun DownloadItemCard(rec: DownloadRecord, vm: MuvioViewModel) {
                 if (rec.canPlay) {
                     Button(
                         onClick = { vm.playDownload(rec) },
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MuvioColors.Accent,
                             contentColor = MuvioColors.AccentInk,
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
                         modifier = Modifier.height(32.dp),
                     ) {
                         Icon(
@@ -1739,11 +1998,27 @@ private fun DownloadItemCard(rec: DownloadRecord, vm: MuvioViewModel) {
                         Spacer(Modifier.width(3.dp))
                         Text("播放", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
+                    if (rec.url.startsWith("http://", ignoreCase = true) || rec.url.startsWith("https://", ignoreCase = true)) {
+                        OutlinedButton(
+                            onClick = { vm.openCastSheet(rec.title, rec.url) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MuvioColors.LineStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MuvioColors.Elevated),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp),
+                        ) {
+                            Icon(Icons.Default.Cast, contentDescription = "投屏", tint = MuvioColors.Muted, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("投屏", color = MuvioColors.Text, fontSize = 12.sp)
+                        }
+                    }
                 }
                 if (rec.downloadKey.isNotBlank() && rec.status in setOf("下载中", "排队中")) {
                     OutlinedButton(
                         onClick = { vm.pauseDownload(rec) },
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MuvioColors.LineStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = MuvioColors.Elevated),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(32.dp),
                     ) {
@@ -1755,7 +2030,9 @@ private fun DownloadItemCard(rec: DownloadRecord, vm: MuvioViewModel) {
                 ) {
                     OutlinedButton(
                         onClick = { vm.resumeDownload(rec) },
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MuvioColors.Accent.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = MuvioColors.AccentSoft),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier.height(32.dp),
                     ) {
@@ -1787,7 +2064,7 @@ private fun DownloadItemCard(rec: DownloadRecord, vm: MuvioViewModel) {
 private fun formatDownloadSize(rec: DownloadRecord): String {
     if (rec.status == "已完成") {
         val size = if (rec.totalBytes > 0L) rec.totalBytes else rec.downloadedBytes
-        return if (size > 0L) "已下载 ${formatBytes(size)}" else "已保存到离线缓存"
+        return if (size > 0L) "${formatBytes(size)} · 离线可播" else "离线可播"
     }
     if (rec.totalBytes > 0L) {
         val prefix = if (rec.totalEstimated) "约 " else ""

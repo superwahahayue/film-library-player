@@ -16,9 +16,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,13 +46,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -62,16 +65,12 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,8 +88,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -838,24 +841,22 @@ fun PlayerScreen(
                 .padding(start = 18.dp),
         ) {
             val pillShape = RoundedCornerShape(999.dp)
-            Surface(
-                color = Color(0xD9191D26),
-                shape = pillShape,
-                modifier = Modifier.border(1.dp, MuvioColors.Accent.copy(alpha = 0.45f), pillShape),
-                onClick = {
-                    locked = false
-                    lockHintVisible = false
-                    keepControlsAlive()
-                },
+            Row(
+                modifier = Modifier
+                    .clip(pillShape)
+                    .background(Color(0xD9191D26))
+                    .border(1.dp, MuvioColors.Accent.copy(alpha = 0.45f), pillShape)
+                    .clickable {
+                        locked = false
+                        lockHintVisible = false
+                        keepControlsAlive()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(Icons.Default.Lock, contentDescription = "解锁屏幕", tint = MuvioColors.Accent, modifier = Modifier.size(18.dp))
-                    Text("点击解锁", color = MuvioColors.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
+                Icon(Icons.Default.Lock, contentDescription = "解锁屏幕", tint = MuvioColors.Accent, modifier = Modifier.size(16.dp))
+                Text("点击解锁", color = MuvioColors.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -965,7 +966,29 @@ fun PlayerScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                // Time + dual-layer interactive buffered progress bar.
+                // Live scrub preview bubble above the seek bar.
+                if (isScrubbing && durationMs > 0L) {
+                    val bubbleShape = RoundedCornerShape(999.dp)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(bottom = 4.dp)
+                            .clip(bubbleShape)
+                            .background(Color(0xE014171F))
+                            .border(1.dp, MuvioColors.Accent.copy(alpha = 0.45f), bubbleShape)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "${formatPlayerMs(scrubPositionMs)} / ${formatPlayerMs(durationMs)}",
+                            color = MuvioColors.Accent,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
+                // Time + custom precision dual-layer buffered progress bar.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -977,65 +1000,31 @@ fun PlayerScreen(
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                     )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(28.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val trackShape = RoundedCornerShape(999.dp)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(trackShape)
-                                .background(Color(0x38FFFFFF)),
-                        ) {
-                            if (bufferedFrac > 0f) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(bufferedFrac)
-                                        .clip(trackShape)
-                                        .background(Color(0x66FFFFFF)),
-                                )
+                    PlayerSeekBar(
+                        playedFraction = playedFrac,
+                        bufferedFraction = bufferedFrac,
+                        enabled = durationMs > 0L,
+                        isScrubbing = isScrubbing,
+                        onScrubStart = { frac ->
+                            isScrubbing = true
+                            scrubPositionMs = (frac * durationMs).toLong().coerceIn(0L, durationMs)
+                            keepControlsAlive()
+                        },
+                        onScrubMove = { frac ->
+                            scrubPositionMs = (frac * durationMs).toLong().coerceIn(0L, durationMs)
+                            keepControlsAlive()
+                        },
+                        onScrubEnd = { frac ->
+                            val targetMs = (frac * durationMs).toLong().coerceIn(0L, durationMs)
+                            if (durationMs > 0L) {
+                                exoPlayer.seekTo(targetMs)
+                                positionMs = targetMs
                             }
-                            if (playedFrac > 0f) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(playedFrac)
-                                        .clip(trackShape)
-                                        .background(MuvioColors.Accent),
-                                )
-                            }
-                        }
-                        Slider(
-                            value = playedFrac,
-                            onValueChange = { frac ->
-                                isScrubbing = true
-                                scrubPositionMs = (frac * durationMs).toLong()
-                                keepControlsAlive()
-                            },
-                            onValueChangeFinished = {
-                                if (durationMs > 0L) {
-                                    exoPlayer.seekTo(scrubPositionMs.coerceIn(0L, durationMs))
-                                    positionMs = scrubPositionMs
-                                }
-                                isScrubbing = false
-                                keepControlsAlive()
-                            },
-                            enabled = durationMs > 0L,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MuvioColors.Accent,
-                                activeTrackColor = Color.Transparent,
-                                inactiveTrackColor = Color.Transparent,
-                                disabledActiveTrackColor = Color.Transparent,
-                                disabledInactiveTrackColor = Color.Transparent,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                            isScrubbing = false
+                            keepControlsAlive()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                     Text(
                         text = if (durationMs > 0L) formatPlayerMs(durationMs) else "--:--",
                         color = MuvioColors.Muted,
@@ -1044,18 +1033,18 @@ fun PlayerScreen(
                     )
                 }
 
-                // Bottom action row.
+                // Bottom action row (portrait stays crisp & uncrowded; landscape expands aspect ratio pill).
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (media.hasPrevEpisode) {
                         IconButton(
                             onClick = { jumpEpisode(media.currentEpisodeIdx - 1) },
                             modifier = Modifier.size(34.dp),
                         ) {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = "上一集", tint = MuvioColors.Text, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Default.SkipPrevious, contentDescription = "上一集", tint = MuvioColors.Text, modifier = Modifier.size(21.dp))
                         }
                     }
                     IconButton(
@@ -1082,35 +1071,26 @@ fun PlayerScreen(
                             onClick = { jumpEpisode(media.currentEpisodeIdx + 1) },
                             modifier = Modifier.size(34.dp),
                         ) {
-                            Icon(Icons.Default.SkipNext, contentDescription = "下一集", tint = MuvioColors.Text, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Default.SkipNext, contentDescription = "下一集", tint = MuvioColors.Text, modifier = Modifier.size(21.dp))
                         }
                     }
 
                     Spacer(Modifier.weight(1f))
 
                     if (media.episodes.size > 1) {
-                        Surface(
-                            color = MuvioColors.Elevated.copy(alpha = 0.85f),
-                            shape = RoundedCornerShape(12.dp),
+                        PlayerHudPill(
+                            label = "选集",
+                            active = false,
                             onClick = {
                                 controlsVisible = false
                                 showEpisodeDrawer = true
                             },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "选集", tint = MuvioColors.Text, modifier = Modifier.size(14.dp))
-                                Text("选集", color = MuvioColors.Text, fontSize = 11.sp)
-                            }
-                        }
+                        )
                     }
 
-                    Surface(
-                        color = if (kotlin.math.abs(speed - 1.0f) > 0.02f) MuvioColors.AccentSoft else MuvioColors.Elevated.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(12.dp),
+                    PlayerHudPill(
+                        label = if (kotlin.math.abs(speed - 1.0f) < 0.02f) "倍速" else "${speed}x",
+                        active = kotlin.math.abs(speed - 1.0f) > 0.02f,
                         onClick = {
                             val rates = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
                             val next = rates[(rates.indexOfFirst { kotlin.math.abs(it - speed) < 0.02f } + 1) % rates.size]
@@ -1118,56 +1098,31 @@ fun PlayerScreen(
                             exoPlayer.playbackParameters = PlaybackParameters(next)
                             keepControlsAlive()
                         },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Icon(Icons.Default.Speed, contentDescription = "倍速", tint = MuvioColors.Accent, modifier = Modifier.size(14.dp))
-                            Text("${speed}x", color = MuvioColors.Text, fontSize = 11.sp)
-                        }
+                    )
+
+                    if (landscape) {
+                        PlayerHudPill(
+                            label = aspectLabel,
+                            active = resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                            onClick = {
+                                resizeMode = when (resizeMode) {
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                                keepControlsAlive()
+                            },
+                        )
                     }
 
-                    Surface(
-                        color = if (resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT) MuvioColors.AccentSoft else MuvioColors.Elevated.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(12.dp),
-                        onClick = {
-                            resizeMode = when (resizeMode) {
-                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            }
-                            keepControlsAlive()
-                        },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Icon(Icons.Default.AspectRatio, contentDescription = "画面比例", tint = MuvioColors.Text, modifier = Modifier.size(14.dp))
-                            Text(aspectLabel, color = MuvioColors.Text, fontSize = 11.sp)
-                        }
-                    }
-
-                    Surface(
-                        color = if (subtitleCues.isNotEmpty() || boostPercent > 100 || videoTrackManual) MuvioColors.AccentSoft else MuvioColors.Elevated.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(12.dp),
+                    PlayerHudPill(
+                        label = "设置",
+                        active = subtitleCues.isNotEmpty() || boostPercent > 100 || videoTrackManual || (!landscape && resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT),
                         onClick = {
                             controlsVisible = false
                             showSettingsDrawer = true
                         },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Icon(Icons.Default.Tune, contentDescription = "画质与字幕设置", tint = MuvioColors.Accent, modifier = Modifier.size(14.dp))
-                            Text("设置", color = MuvioColors.Text, fontSize = 11.sp)
-                        }
-                    }
+                    )
 
                     IconButton(
                         onClick = {
@@ -1219,23 +1174,27 @@ fun PlayerScreen(
                 val indexed = media.episodes.mapIndexed { idx, ep -> idx to ep }
                 if (episodeReverseOrder) indexed.asReversed() else indexed
             }
+            val drawerShape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
             Surface(
                 color = MuvioColors.Panel.copy(alpha = 0.96f),
+                shape = drawerShape,
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(276.dp),
+                    .width(280.dp)
+                    .border(1.dp, MuvioColors.LineStrong, drawerShape),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                         .displayCutoutPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
                             text = "选集 (${media.currentEpisodeIdx + 1}/${media.episodes.size})",
@@ -1244,21 +1203,19 @@ fun PlayerScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(
+                        PlayerHudPill(
+                            label = "自动连播",
+                            active = autoNextEnabled,
                             onClick = { autoNextEnabled = !autoNextEnabled },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                        ) {
-                            Text(if (autoNextEnabled) "连播:开" else "连播:关", color = MuvioColors.Muted, fontSize = 11.sp)
-                        }
-                        TextButton(
+                        )
+                        PlayerHudPill(
+                            label = if (episodeReverseOrder) "倒序" else "正序",
+                            active = episodeReverseOrder,
                             onClick = { episodeReverseOrder = !episodeReverseOrder },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                        ) {
-                            Text(if (episodeReverseOrder) "倒序" else "正序", color = MuvioColors.Accent, fontSize = 11.sp)
-                        }
+                        )
                         IconButton(
                             onClick = { showEpisodeDrawer = false },
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(28.dp),
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "关闭选集", tint = MuvioColors.Muted, modifier = Modifier.size(18.dp))
                         }
@@ -1271,34 +1228,35 @@ fun PlayerScreen(
                         items(orderedEpisodes, key = { (idx, _) -> idx }) { (idx, ep) ->
                             val isCurrent = idx == media.currentEpisodeIdx
                             val itemShape = RoundedCornerShape(10.dp)
-                            Surface(
-                                color = if (isCurrent) MuvioColors.AccentSoft else MuvioColors.Elevated,
-                                shape = itemShape,
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(if (isCurrent) Modifier.border(1.dp, MuvioColors.Accent, itemShape) else Modifier),
-                                onClick = {
-                                    showEpisodeDrawer = false
-                                    jumpEpisode(idx)
-                                },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = ep.name,
-                                        color = if (isCurrent) MuvioColors.Accent else MuvioColors.Text,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
+                                    .clip(itemShape)
+                                    .background(if (isCurrent) MuvioColors.AccentSoft else MuvioColors.Elevated)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isCurrent) MuvioColors.Accent.copy(alpha = 0.72f) else MuvioColors.Line,
+                                        shape = itemShape,
                                     )
-                                    if (isCurrent) {
-                                        Text("播放中", color = MuvioColors.Accent, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                    .clickable {
+                                        showEpisodeDrawer = false
+                                        jumpEpisode(idx)
                                     }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = ep.name,
+                                    color = if (isCurrent) MuvioColors.Accent else MuvioColors.Text,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isCurrent) {
+                                    Text("播放中", color = MuvioColors.Accent, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                                 }
                             }
                         }
@@ -1314,11 +1272,14 @@ fun PlayerScreen(
             exit = slideOutHorizontally(targetOffsetX = { it }),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
+            val drawerShape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
             Surface(
                 color = MuvioColors.Panel.copy(alpha = 0.96f),
+                shape = drawerShape,
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(292.dp),
+                    .width(292.dp)
+                    .border(1.dp, MuvioColors.LineStrong, drawerShape),
             ) {
                 Column(
                     modifier = Modifier
@@ -1493,7 +1454,9 @@ fun PlayerScreen(
                                 gestureFeedback = "已跳过片头 +85s"
                             },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, MuvioColors.LineStrong),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MuvioColors.Elevated),
+                            modifier = Modifier.fillMaxWidth().height(38.dp),
                         ) {
                             Icon(Icons.Default.SkipNext, contentDescription = null, tint = MuvioColors.Accent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -1508,24 +1471,177 @@ fun PlayerScreen(
 }
 
 @Composable
+private fun PlayerHudPill(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (active) MuvioColors.AccentSoft else Color(0x991C212C))
+            .border(
+                width = 1.dp,
+                color = if (active) MuvioColors.Accent.copy(alpha = 0.65f) else Color(0x26FFFFFF),
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (active) MuvioColors.Accent else MuvioColors.Text,
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PlayerSeekBar(
+    playedFraction: Float,
+    bufferedFraction: Float,
+    enabled: Boolean,
+    isScrubbing: Boolean,
+    onScrubStart: (Float) -> Unit,
+    onScrubMove: (Float) -> Unit,
+    onScrubEnd: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var widthPx by remember { mutableIntStateOf(1) }
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestOnStart by rememberUpdatedState(onScrubStart)
+    val latestOnMove by rememberUpdatedState(onScrubMove)
+    val latestOnEnd by rememberUpdatedState(onScrubEnd)
+    var dragFrac by remember { mutableFloatStateOf(playedFraction) }
+
+    Box(
+        modifier = modifier
+            .height(30.dp)
+            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    if (!latestEnabled) return@detectTapGestures
+                    val frac = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                    latestOnStart(frac)
+                    latestOnEnd(frac)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        if (!latestEnabled) return@detectHorizontalDragGestures
+                        dragFrac = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                        latestOnStart(dragFrac)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        if (!latestEnabled) return@detectHorizontalDragGestures
+                        change.consume()
+                        dragFrac = (change.position.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                        latestOnMove(dragFrac)
+                    },
+                    onDragEnd = {
+                        if (!latestEnabled) return@detectHorizontalDragGestures
+                        latestOnEnd(dragFrac)
+                    },
+                    onDragCancel = {
+                        if (!latestEnabled) return@detectHorizontalDragGestures
+                        latestOnEnd(dragFrac)
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp),
+        ) {
+            val cy = size.height / 2f
+            val thumbR = if (isScrubbing) 7.5.dp.toPx() else 5.5.dp.toPx()
+            val trackH = if (isScrubbing) 4.8.dp.toPx() else 3.4.dp.toPx()
+            val startX = thumbR
+            val endX = (size.width - thumbR).coerceAtLeast(startX + 1f)
+            val span = endX - startX
+
+            drawLine(
+                color = Color(0x3DFFFFFF),
+                start = Offset(startX, cy),
+                end = Offset(endX, cy),
+                strokeWidth = trackH,
+                cap = StrokeCap.Round,
+            )
+            val bufX = startX + span * bufferedFraction.coerceIn(0f, 1f)
+            if (bufX > startX) {
+                drawLine(
+                    color = Color(0x6BFFFFFF),
+                    start = Offset(startX, cy),
+                    end = Offset(bufX, cy),
+                    strokeWidth = trackH,
+                    cap = StrokeCap.Round,
+                )
+            }
+            val playX = startX + span * playedFraction.coerceIn(0f, 1f)
+            if (playX > startX) {
+                drawLine(
+                    color = MuvioColors.Accent,
+                    start = Offset(startX, cy),
+                    end = Offset(playX, cy),
+                    strokeWidth = trackH,
+                    cap = StrokeCap.Round,
+                )
+            }
+            if (enabled) {
+                drawCircle(
+                    color = MuvioColors.Accent.copy(alpha = if (isScrubbing) 0.34f else 0.20f),
+                    radius = thumbR * 1.75f,
+                    center = Offset(playX, cy),
+                )
+                drawCircle(
+                    color = MuvioColors.Accent,
+                    radius = thumbR,
+                    center = Offset(playX, cy),
+                )
+                drawCircle(
+                    color = Color(0xFFFFF4E6),
+                    radius = thumbR * 0.42f,
+                    center = Offset(playX, cy),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(9.dp)
-    Surface(
-        color = if (selected) MuvioColors.AccentSoft else MuvioColors.Elevated,
-        shape = shape,
-        modifier = if (selected) Modifier.border(1.dp, MuvioColors.Accent, shape) else Modifier,
-        onClick = onClick,
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) MuvioColors.AccentSoft else MuvioColors.Elevated)
+            .border(
+                width = 1.dp,
+                color = if (selected) MuvioColors.Accent.copy(alpha = 0.72f) else MuvioColors.Line,
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = if (selected) MuvioColors.Accent else MuvioColors.Text,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            maxLines = 1,
         )
     }
 }

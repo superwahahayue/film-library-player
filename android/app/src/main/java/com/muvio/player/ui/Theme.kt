@@ -36,6 +36,7 @@ private val MuvioDarkScheme = darkColorScheme(
     surfaceVariant = MuvioColors.Elevated,
     onSurfaceVariant = MuvioColors.Muted,
     outline = MuvioColors.LineStrong,
+    outlineVariant = MuvioColors.Line,
     error = MuvioColors.Danger,
 )
 
