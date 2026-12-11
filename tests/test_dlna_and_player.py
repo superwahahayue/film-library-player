@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 import av
 
-from app import is_adult_source
-from catalog import Source
+from app import FrameProvider, Library, is_adult_source
+from catalog import Film, Source
 from dlna import cast_to_renderer, parse_device_description
 from hls_relay import _KeepAlivePool
 from playback import Playback, build_tempo_filter
@@ -106,6 +106,66 @@ class DlnaAndPlaybackUpgradeTests(unittest.TestCase):
             self.assertTrue(c1.closed)
         finally:
             pool.close()
+
+    def test_seek_feedback_and_live_source_switching(self):
+        import os
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from PySide6.QtGui import QGuiApplication
+
+        qt_app = QGuiApplication.instance() or QGuiApplication([])
+        with TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / 'settings.json'
+            ctrl = Library(FrameProvider(), settings_path=settings_path)
+            try:
+                # 1) Seek updates position & buffering feedback immediately and suppresses stale positions.
+                fake_player = Playback('https://example.com/v.m3u8', local=False)
+                ctrl.player = fake_player
+                ctrl.playing = {'address': 'https://example.com/v.m3u8', 'title': 'Demo', 'local': False, 'key': 'k1', 'referer': ''}
+                ctrl.state = 'playing'
+                ctrl.duration = 1200.0
+                ctrl._position = 15.0
+
+                ctrl.seek(600.0)
+                self.assertAlmostEqual(ctrl.position, 600.0, places=2)
+                self.assertTrue(ctrl.media['seeking'])
+                self.assertTrue(ctrl.media['buffering'])
+                self.assertIn('10:00', ctrl.media['bufferingText'])
+
+                # Stale position event before seeked should be ignored
+                ctrl.playback_event('position', 16.0)
+                self.assertAlmostEqual(ctrl.position, 600.0, places=2)
+
+                # Once seeked arrives, _pending_seek clears and buffering clears when frame arrives
+                ctrl.playback_event('seeked', 600.0)
+                self.assertTrue(ctrl.media['seeking'])
+                fake_player.frames.put((b'\x00' * 12, 2, 2, 6))
+                ctrl.poll()
+                self.assertFalse(ctrl.media['seeking'])
+                self.assertFalse(ctrl.media['buffering'])
+
+                # 2) switchSource while playing auto-switches to matching episode on new source
+                src1 = Source('源A', 'https://a.example.com/api')
+                src2 = Source('源B', 'https://b.example.com/api')
+                film1 = Film(src1, '1', '测试剧', '2025', '剧集', '', '', lines=(('线路1', (('第1集', 'https://a.example.com/1.m3u8'), ('第2集', 'https://a.example.com/2.m3u8'))),))
+                film2 = Film(src2, '2', '测试剧', '2025', '剧集', '', '', lines=(('线路1', (('第1集', 'https://b.example.com/1.m3u8'), ('第2集', 'https://b.example.com/2.m3u8'))),))
+                ctrl._results.groups['k_film'] = [film1, film2]
+                ctrl.selected_key = 'k_film'
+                ctrl.selectSource(0)
+                ctrl.selectEpisode(1)  # 第2集
+
+                started = []
+                with patch.object(ctrl, 'start_playback', side_effect=lambda *a, **kw: started.append((a, kw))):
+                    ctrl.playSelection()
+                    self.assertEqual(len(started), 1)
+                    self.assertEqual(started[0][0][0], 'https://a.example.com/2.m3u8')
+                    ctrl.route = started[0][1]['route']
+                    ctrl.state = 'playing'
+                    ctrl.switchSource(1)
+                    self.assertEqual(len(started), 2)
+                    self.assertEqual(started[1][0][0], 'https://b.example.com/2.m3u8')
+            finally:
+                ctrl.shutdown()
+        qt_app.processEvents()
 
 
 if __name__ == '__main__':

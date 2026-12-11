@@ -152,6 +152,28 @@ ApplicationWindow {
             searchResults.forceActiveFocus()
     }
 
+    function requestSelectFilm(key, title) {
+        const activePlayback = ["playing", "paused", "loading"].includes(library.media.state)
+        if (activePlayback && key !== library.selection.key) {
+            const playingTitle = library.media.title || "当前视频"
+            confirmDialog.ask(
+                "切换影片",
+                "当前正在播放「" + playingTitle + "」，是否停止当前播放并切换到「" + (title || "所选影片") + "」？",
+                "确认切换",
+                function() {
+                    library.stopPlayback()
+                    library.selectFilm(key)
+                },
+                false
+            )
+            return
+        }
+        if (["error", "ended"].includes(library.media.state)) {
+            library.stopPlayback()
+        }
+        library.selectFilm(key)
+    }
+
     Component.onCompleted: openAnimation.start()
     NumberAnimation { id: openAnimation; target: window; property: "opening"; from: 0; to: 1; duration: 360; easing.type: Easing.OutCubic }
     Timer {
@@ -570,7 +592,7 @@ ApplicationWindow {
                             spacing: 5
                             clip: true
                             keyNavigationEnabled: true
-                            Keys.onReturnPressed: if (currentItem) library.selectFilm(currentItem.filmKey)
+                            Keys.onReturnPressed: if (currentItem) window.requestSelectFilm(currentItem.filmKey, currentItem.filmTitle)
                             add: Transition {
                                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.reveal }
                                 NumberAnimation { property: "scale"; from: .97; to: 1; duration: Theme.reveal; easing.type: Easing.OutCubic }
@@ -612,7 +634,7 @@ ApplicationWindow {
                                         Behavior on height { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
                                     }
                                 }
-                                onClicked: library.selectFilm(filmKey)
+                                onClicked: window.requestSelectFilm(filmKey, filmTitle)
                                 contentItem: RowLayout {
                                     spacing: 10
                                     Item {
@@ -753,7 +775,21 @@ ApplicationWindow {
                                     padding: 9
                                     hoverEnabled: true
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                    onClicked: library.playRecent(modelData.key)
+                                    onClicked: {
+                                        if (["playing", "paused", "loading"].includes(library.media.state)) {
+                                            const key = modelData.key
+                                            const title = modelData.title || "所选视频"
+                                            confirmDialog.ask(
+                                                "切换播放",
+                                                "当前正在播放「" + (library.media.title || "当前视频") + "」，是否切换到「" + title + "」？",
+                                                "确认切换",
+                                                function() { library.playRecent(key) },
+                                                false
+                                            )
+                                        } else {
+                                            library.playRecent(modelData.key)
+                                        }
+                                    }
                                     background: Rectangle {
                                         radius: Theme.radiusMd
                                         color: recentRow.hovered ? Theme.panel : "transparent"
@@ -839,7 +875,25 @@ ApplicationWindow {
                                         padding: 8
                                         hoverEnabled: true
                                         HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                        onClicked: library.openFavorite(modelData.key)
+                                        onClicked: {
+                                            const key = modelData.key
+                                            const title = modelData.title || "所选影片"
+                                            if (["playing", "paused", "loading"].includes(library.media.state)) {
+                                                confirmDialog.ask(
+                                                    "切换影片",
+                                                    "当前正在播放「" + (library.media.title || "当前视频") + "」，是否停止当前播放并切换到「" + title + "」？",
+                                                    "确认切换",
+                                                    function() {
+                                                        library.stopPlayback()
+                                                        library.openFavorite(key)
+                                                    },
+                                                    false
+                                                )
+                                            } else {
+                                                if (library.media.state !== "idle") library.stopPlayback()
+                                                library.openFavorite(key)
+                                            }
+                                        }
                                         background: Rectangle {
                                             radius: Theme.radiusSm
                                             color: favRow.hovered ? Theme.panel : "transparent"
@@ -1155,7 +1209,7 @@ ApplicationWindow {
                         color: centerPlayMouse.containsMouse ? "#cc151922" : "#a610131a"
                         border.width: 1
                         border.color: centerPlayMouse.containsMouse ? Theme.lineAccent : Theme.lineStrong
-                        opacity: library.media.state === "paused" && !window.episodeDrawerOpen && !stage.working && window.hudBadgeText.length === 0 ? 1 : 0
+                        opacity: library.media.state === "paused" && !window.episodeDrawerOpen && !stage.working && !library.media.buffering && !library.media.seeking && window.hudBadgeText.length === 0 ? 1 : 0
                         scale: centerPlayMouse.containsMouse ? 1.06 : (opacity > 0 ? 1 : 0.9)
                         visible: opacity > 0
                         z: 3
@@ -1234,20 +1288,24 @@ ApplicationWindow {
                         id: bufferingPill
                         objectName: "bufferingPill"
                         anchors.centerIn: parent
+                        anchors.verticalCenterOffset: window.hudBadgeText.length > 0 ? 54 : 0
                         width: bufRow.implicitWidth + 28
                         height: 38
                         radius: 19
-                        color: "#cc090a0e"
+                        color: "#d9090a0e"
                         border.color: Theme.lineStrong
-                        visible: library.media.state === "playing" && !!library.media.buffering && !stage.working && window.hudBadgeText.length === 0
+                        visible: ["playing", "paused"].includes(library.media.state)
+                                 && (!!library.media.buffering || !!library.media.seeking)
+                                 && !stage.working
                         z: 3
+                        Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
                         RowLayout {
                             id: bufRow
                             anchors.centerIn: parent
                             spacing: 8
                             SpinRing { Layout.preferredWidth: 16; Layout.preferredHeight: 16; stroke: 2.0; running: bufferingPill.visible }
                             Text {
-                                text: "正在缓冲…"
+                                text: library.media.bufferingText || "正在缓冲…"
                                 color: Theme.text
                                 font.family: Theme.family
                                 font.pixelSize: 12
@@ -1846,11 +1904,15 @@ ApplicationWindow {
                                     window.wakeHud()
                                 }
                                 onPressedChanged: {
-                                    if (!pressed && requestedPosition >= 0) {
-                                        library.seek(requestedPosition)
-                                        requestedPosition = -1
+                                    if (!pressed) {
+                                        if (requestedPosition >= 0) {
+                                            const target = requestedPosition
+                                            requestedPosition = -1
+                                            library.seek(target)
+                                            value = target
+                                        }
+                                        window.syncHudForMedia()
                                     }
-                                    if (!pressed) window.syncHudForMedia()
                                 }
                                 Binding { target: progress; property: "value"; value: library.position; when: !progress.pressed; restoreMode: Binding.RestoreNone }
                                 HoverHandler {
@@ -2202,21 +2264,21 @@ ApplicationWindow {
                                         Layout.fillWidth: true; Layout.minimumWidth: 75
                                         Accessible.name: "片源"; placeholder: "片源"
                                         model: library.selection.providers; currentIndex: library.selection.sourceIndex
-                                        onActivated: index => library.selectSource(index)
+                                        onActivated: index => library.switchSource(index)
                                     }
                                     Picker {
                                         objectName: "linePicker"
                                         Layout.fillWidth: true; Layout.minimumWidth: 75
                                         Accessible.name: "线路"; placeholder: "线路"
                                         enabled: count > 0; model: library.selection.lines; currentIndex: library.selection.lineIndex
-                                        onActivated: index => library.selectLine(index)
+                                        onActivated: index => library.switchLine(index)
                                     }
                                     Picker {
                                         objectName: "episodePicker"
                                         Layout.fillWidth: true; Layout.minimumWidth: 75
                                         Accessible.name: "剧集"; placeholder: "剧集"
                                         enabled: count > 0; model: library.selection.episodes; currentIndex: library.selection.episodeIndex
-                                        onActivated: index => library.selectEpisode(index)
+                                        onActivated: index => library.playEpisode(index)
                                     }
                                     MotionButton {
                                         objectName: "playSelectionButton"

@@ -403,6 +403,12 @@ class Library(QObject):
         self.auto_next = bool(self.store.get('auto_next', True))
         self._adult_mode = bool(self.store.get('adult_mode', False))
         self._buffering = False
+        self._seeking = False
+        self._pending_seek = None
+        self._buffering_label = ''
+        self._auto_play_detail_id = 0
+        self._pending_switch_episode = None
+        self._pending_switch_ep_index = 0
         self.episode_positions = {}
         self._dlna = {'busy': False, 'devices': [], 'feedback': ''}
         self._source_feedback = ''
@@ -725,7 +731,9 @@ class Library(QObject):
         next_name = route_episodes[route_ep_idx + 1][0] if has_next else ''
         return {'title': self.playing['title'] if self.playing else '', 'state': self.state,
                 'duration': self.duration, 'message': self.playback_message,
-                'recovering': self.recovery is not None, 'buffering': self._buffering, 'rate': self._rate,
+                'recovering': self.recovery is not None, 'buffering': self._buffering,
+                'seeking': self._seeking, 'bufferingText': self._buffering_label or '正在缓冲…',
+                'rate': self._rate,
                 'canDownload': can_download, 'canCast': bool(stream_url), 'streamUrl': stream_url,
                 'hasPrevEpisode': has_prev, 'hasNextEpisode': has_next,
                 'nextEpisodeName': next_name,
@@ -1171,6 +1179,8 @@ class Library(QObject):
 
     @Slot(str)
     def selectFilm(self, key):
+        self._auto_play_detail_id = 0
+        self._pending_switch_episode = None
         self.selected_key = key if key in self._results.groups else ''
         group = self._results.groups.get(self.selected_key, [])
         preferred = next((index for index, film in enumerate(group) if not film.page_url), 0)
@@ -1182,6 +1192,9 @@ class Library(QObject):
         self.stop_detail.set()
         self.stop_detail = Event()
         self.detail_id += 1
+        if self._auto_play_detail_id != self.detail_id:
+            self._auto_play_detail_id = 0
+            self._pending_switch_episode = None
         self.source_index = index if 0 <= index < len(group) else -1
         self.film = group[index] if self.source_index >= 0 else None
         self.lines = ()
@@ -1195,6 +1208,69 @@ class Library(QObject):
             self.detail_pending = True
             Thread(target=self.load_detail, args=(self.detail_id, self.film, self.stop_detail), daemon=True).start()
         self.selectionChanged.emit()
+
+    @Slot(int)
+    def switchSource(self, index):
+        group = self._results.groups.get(self.selected_key, [])
+        if not (0 <= index < len(group)):
+            return
+        if self.state == 'idle':
+            self.selectSource(index)
+            return
+        target_film = group[index]
+        if self.route and 0 <= self.route.line_index < len(self.route.film.lines):
+            self._pending_switch_episode = episode_identity(self.route.episode[0])
+            self._pending_switch_ep_index = self.route.episode_index
+        elif self.line_index >= 0 and 0 <= self.episode_index < len(self.lines[self.line_index][1]):
+            self._pending_switch_episode = episode_identity(self.lines[self.line_index][1][self.episode_index][0])
+            self._pending_switch_ep_index = self.episode_index
+        else:
+            self._pending_switch_episode = None
+            self._pending_switch_ep_index = 0
+        self._auto_play_detail_id = self.detail_id + 1
+        self.notice.emit(f'正在切换片源 · {target_film.source.name}…')
+        if self.state == 'error':
+            if self.player:
+                self.player.stop()
+                self.player = None
+            self.state = 'loading'
+            self.playback_message = f'正在切换至 {target_film.source.name}…'
+            self.mediaChanged.emit()
+        self.selectSource(index)
+
+    @Slot(int)
+    def switchLine(self, index):
+        if self.state == 'idle':
+            self.selectLine(index)
+            return
+        prev_ep_key = None
+        prev_ep_idx = 0
+        if self.route and 0 <= self.route.line_index < len(self.route.film.lines):
+            prev_ep_key = episode_identity(self.route.episode[0])
+            prev_ep_idx = self.route.episode_index
+        elif self.line_index >= 0 and 0 <= self.episode_index < len(self.lines[self.line_index][1]):
+            prev_ep_key = episode_identity(self.lines[self.line_index][1][self.episode_index][0])
+            prev_ep_idx = self.episode_index
+        self.selectLine(index)
+        if self.line_index >= 0:
+            episodes = self.lines[self.line_index][1]
+            matched = self._match_episode_index(episodes, prev_ep_key, prev_ep_idx)
+            if matched != self.episode_index:
+                self.episode_index = matched
+                self.selectionChanged.emit()
+            self.playSelection()
+
+    @staticmethod
+    def _match_episode_index(episodes, ep_key, fallback_index=0):
+        if not episodes:
+            return -1
+        if ep_key is not None:
+            for idx, (label, _url) in enumerate(episodes):
+                if episode_identity(label) == ep_key:
+                    return idx
+        if 0 <= fallback_index < len(episodes):
+            return fallback_index
+        return 0
 
     @Slot()
     def openSourcePage(self):
@@ -1217,6 +1293,12 @@ class Library(QObject):
     def accept_detail(self, detail_id, film, error):
         if detail_id != self.detail_id:
             return
+        auto_play = (self._auto_play_detail_id == detail_id)
+        ep_key = self._pending_switch_episode if auto_play else None
+        ep_idx = self._pending_switch_ep_index if auto_play else 0
+        if auto_play:
+            self._auto_play_detail_id = 0
+            self._pending_switch_episode = None
         self.detail_pending = False
         self.detail_status = error
         if film:
@@ -1224,8 +1306,21 @@ class Library(QObject):
             self.lines = film.lines
             preferred = next((i for i, (_, episodes) in enumerate(self.lines) if is_direct_media(episodes[0][1])), 0)
             self.selectLine(preferred)
+            if auto_play and self.line_index >= 0:
+                episodes = self.lines[self.line_index][1]
+                matched = self._match_episode_index(episodes, ep_key, ep_idx)
+                if matched != self.episode_index:
+                    self.episode_index = matched
+                    self.selectionChanged.emit()
+                self.playSelection()
         else:
             self.selectionChanged.emit()
+            if auto_play:
+                msg = error or '该片源暂无可播放线路。'
+                self.notice.emit(msg)
+                if self.state == 'loading' and self.player is None:
+                    self.state, self.playback_message = 'error', msg
+                    self.mediaChanged.emit()
 
     @Slot(int)
     def selectLine(self, index):
@@ -1778,6 +1873,9 @@ class Library(QObject):
                                referer=effective_referer, rate=self._rate)
         self.state = 'loading'
         self._buffering = False
+        self._seeking = False
+        self._pending_seek = None
+        self._buffering_label = ''
         self.playback_message = f'正在尝试 {route.film.source.name} 的同一集…' if recovery else ''
         self._frame_url = ''
         self._position = self._buffered_position = self.duration = self.last_saved = 0.0
@@ -1846,6 +1944,11 @@ class Library(QObject):
         self.route = self.route_selection = self.recovery = None
         self.state, self.playback_message = 'idle', ''
         self._buffering = False
+        self._seeking = False
+        self._pending_seek = None
+        self._buffering_label = ''
+        self._auto_play_detail_id = 0
+        self._pending_switch_episode = None
         self.provider.clear()
         self._frame_url = ''
         self._position = self._buffered_position = self.duration = self.last_saved = 0.0
@@ -1859,11 +1962,28 @@ class Library(QObject):
         self.stopPlayback()
         self.selectFilm('')
 
+    @staticmethod
+    def _format_time(seconds):
+        total = max(0, int(seconds))
+        hours, rem = divmod(total, 3600)
+        mins, secs = divmod(rem, 60)
+        return f'{hours}:{mins:02d}:{secs:02d}' if hours else f'{mins:02d}:{secs:02d}'
+
     @Slot(float)
     def seek(self, position):
         if self.player and self.duration and self.state in ('playing', 'paused'):
-            target = max(0, min(self.duration - .05, position))
+            target = max(0, min(self.duration - .05, float(position)))
+            self._position = target
+            self._pending_seek = target
+            self._seeking = True
+            if self.playing and not self.playing.get('local'):
+                self._buffering = True
+                self._buffering_label = f'正在跳转至 {self._format_time(target)}，缓冲中…'
+            else:
+                self._buffering_label = f'正在跳转至 {self._format_time(target)}…'
             self.player.commands.put(('seek', target))
+            self.positionChanged.emit()
+            self.mediaChanged.emit()
 
     @Slot(float)
     def seekBy(self, delta):
@@ -2244,6 +2364,8 @@ class Library(QObject):
 
     def playback_event(self, kind, value):
         if kind == 'position':
+            if self._pending_seek is not None:
+                return
             self._position = value
             if self.subtitle_session:
                 self.subtitle_session.position = value
@@ -2260,9 +2382,27 @@ class Library(QObject):
             return
         if kind == 'buffering':
             flag = bool(value)
-            if flag != self._buffering:
-                self._buffering = flag
+            if not flag and self._pending_seek is not None:
+                return
+            changed = (flag != self._buffering)
+            self._buffering = flag
+            if not flag:
+                if self._seeking:
+                    self._seeking = False
+                    changed = True
+                if self._buffering_label:
+                    self._buffering_label = ''
+                    changed = True
+            elif not self._buffering_label:
+                self._buffering_label = '正在缓冲…'
+                changed = True
+            if changed:
                 self.mediaChanged.emit()
+            return
+        if kind == 'reconnecting':
+            self._buffering = True
+            self._buffering_label = '连接中断，正在重新缓冲…'
+            self.mediaChanged.emit()
             return
         if kind == 'tracks':
             self.track_info = dict(value)
@@ -2276,6 +2416,10 @@ class Library(QObject):
                 self.notice.emit(f'已切换至 {tracks[int(value)]}')
             return
         if kind == 'seeked':
+            if self._pending_seek is None or abs(float(value) - self._pending_seek) <= 1.5:
+                self._pending_seek = None
+            self._position = float(value)
+            self.positionChanged.emit()
             if self.external_cues:
                 self.update_caption(value)
             elif self.subtitle_enabled:
@@ -2295,8 +2439,17 @@ class Library(QObject):
                 self.start_subtitles(start, wait_for_first=True)
         elif kind == 'warning':
             self.playback_message = value
+            if self._pending_seek is not None or self._seeking:
+                self._pending_seek = None
+                self._seeking = False
+                self._buffering = False
+                self._buffering_label = ''
+            self.notice.emit(value)
         elif kind == 'error':
             self._buffering = False
+            self._seeking = False
+            self._pending_seek = None
+            self._buffering_label = ''
             if self.recovery:
                 self.player.stop()
                 self.reset_subtitles()
@@ -2310,6 +2463,9 @@ class Library(QObject):
             self.state, self.playback_message = 'error', value
         elif kind == 'ended':
             self._buffering = False
+            self._seeking = False
+            self._pending_seek = None
+            self._buffering_label = ''
             self.state, self._position = 'ended', value
             self.positionChanged.emit()
             self.remember()
@@ -2465,6 +2621,11 @@ class Library(QObject):
             self.frame_sequence += 1
             self._frame_url = f'image://video/{self.frame_sequence}'
             self.frameChanged.emit()
+            if self._pending_seek is None and (self._seeking or self._buffering):
+                self._seeking = False
+                self._buffering = False
+                self._buffering_label = ''
+                self.mediaChanged.emit()
             if self.recovery:
                 self.finish_recovery()
                 if self.subtitle_enabled and not self.subtitle_session:
