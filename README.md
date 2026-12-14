@@ -1,6 +1,6 @@
 # 幕影 · Muvio
 
-支持自定义片源、跨源搜索、内置网页番号站内播放、视频离线下载、同集自动换源与本地离线 AI 中文字幕的 Windows 桌面播放器。界面使用 Qt Quick Controls 构建，视频由 FFmpeg（PyAV）解码，音频通过 Windows 原生音频接口输出。
+支持自定义片源、跨源搜索、内置网页番号站内播放、视频离线下载、同集自动换源与本地离线 AI 中文字幕的 Windows 桌面播放器。界面使用 Qt Quick Controls 构建，Windows 版默认使用 libmpv 负责流媒体缓存、解码、音画同步和音频输出。PyAV 继续用于进度条预览、下载和字幕音频提取。
 
 ![幕影 Muvio 界面](preview.png)
 
@@ -112,11 +112,18 @@ Android 安装时会加入普通影视接口，升级时会按地址补入缺少
 
 横屏播放时顶部栏随播放控件收起，轻点画面即可再次显示。播放画面左侧上下滑调节亮度，右侧上下滑调节媒体音量。对支持拖动进度的视频，长按左侧连续快退，长按右侧连续快进，松手停止。退出播放页时恢复进入前的窗口亮度。
 
+## Windows 播放内核
+
+按 Ctrl+I 检查当前内核、解码状态和缓冲时间。默认使用 libmpv 的自动硬件解码选择与软件回退，音画同步跟随音频时钟。播放输出直接写入 Qt 的图像缓冲区，最高输出 1920×1080。硬件解码与画面合成是两个步骤，当前仍在 CPU 上做色彩转换和缩放。网络预读目标 25 秒，前向上限 96 MiB。可在启动前临时设置环境变量 `VESPER_ENGINE=pyav` 以比较旧播放路径。
+
+构建脚本从 [shinchiro 的 Windows x64 发布页](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) 获取固定版本开发包，在解压前核对 SHA-256。运行时 DLL 随 EXE 一起打包，不需要在用户系统另装 mpv。项目不提交开发包或 DLL。构建来源和依赖信息见 [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake)，播放器源码见 [mpv afd386480c](https://github.com/mpv-player/mpv/tree/afd386480c)。
+
 ## 从源码运行
 
 支持 Windows x64（已在 Python 3.10 与 Python 3.12 下验证），建议在独立虚拟环境中安装依赖：
 
 ```powershell
+.\fetch-mpv.ps1
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe app.py
@@ -128,6 +135,18 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
+## Windows 播放操作
+
+- 播放时仍可搜索、清空搜索和查看其他影片简介。确认切换后进入新影片的选集页。
+- 选集后，后台最多同时检测两个候选片源。列表中的秒数是从打开媒体到成功解出首帧的耗时。检测会占用少量额外流量，结果在当前会话内参考五分钟。
+- “一键换源”优先尝试起播快的同集片源。手动换源时原画面会暂停，等新画面就绪后恢复原来的播放或暂停状态。按“取消”可保留原片源。未识别的集名按文字匹配，缺集不会跳到其他集。
+- 进度条悬停约 220 毫秒后请求缩略图。此功能要求媒体支持随机读取，无法提取画面时仍显示时间。
+- 轻按 → 快进 10 秒，播放时长按 → 临时加速至至少 2 倍，松开恢复原速。P 切换置顶小窗，小窗大小和位置在本次运行中保留。
+- Ctrl+I 打开播放信息。媒体接收速度优先读取播放器缓存速度，缺失时按媒体读取位置变化估算，缓冲充足或暂停时可能显示零。这里也可以配置自动跳过片头和片尾，默认关闭。开启后只作用于时长至少 10 分钟的多集内容，按设置的固定秒数跳过，片尾结束后遵循连播设置。
+- 新观看记录在本地保存线路和集数。旧版记录仍使用原播放地址。清空记录会同时清除续播进度。
+
+打包后可执行 `dist\Vesper.exe --check-playback 本地视频路径`，使用临时设置验证解码和缩略图。退出码 0 表示通过，2 表示文件不存在，3 表示解码错误，4 表示超时。
+
 ## 构建单文件 EXE
 
 ```powershell
@@ -136,13 +155,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm FilmLibrary.spec
 ```
 
-也可直接双击 [build.cmd](build.cmd) 打包；构建完成后运行 `dist\Muvio.exe` 或 [start.cmd](start.cmd) 即可使用（成品无需安装 Python）。
+也可直接双击 [build.cmd](build.cmd) 打包；构建完成后运行 `dist\Vesper.exe` 或 [start.cmd](start.cmd) 即可使用（成品无需安装 Python）。
 
 ### 打包与分发注意事项
 
 - **先同步依赖再打包**：拉取更新后务必先执行 `pip install -r requirements.txt`，确保 `beautifulsoup4`、`ctranslate2`、`faster-whisper`、`sentencepiece` 等依赖齐全，否则打包后会在启动或调用网页检索/字幕时缺少模块。
-- **关闭运行中的程序**：重新打包前请先关闭正在运行的 `Muvio.exe`（或旧版 `FilmLibrary.exe`），避免输出文件被占用导致覆盖失败。
-- **打包后独立实测**：仅在源码环境验证无法暴露便携包缺失 DLL、QML 插件或 OpenSSL 证书策略文件（如 `codex-rejected-cas.pem`）的问题；打包完成后应直接运行 `dist\Muvio.exe` 检查一次搜索与播放。
-- **体积、启动耗时与便携目录**：单文件 EXE 约 200 MB，首次启动解压运行时需数秒属正常现象。985 MB 字幕模型不打进 EXE；跨机离线分发时，可将完整的 `subtitle-models` 目录（以及可选的 CUDA 12 / cuDNN 9 `cuda` 目录）放在 `Muvio.exe` 同级目录。
+- **关闭运行中的程序**：重新打包前请先关闭正在运行的 `Vesper.exe`（或旧版 `FilmLibrary.exe`），避免输出文件被占用导致覆盖失败。
+- **打包后独立实测**：仅在源码环境验证无法暴露便携包缺失 DLL、QML 插件或 OpenSSL 证书策略文件（如 `codex-rejected-cas.pem`）的问题；打包完成后应直接运行 `dist\Vesper.exe` 检查一次搜索与播放。
+- **体积、启动耗时与便携目录**：单文件 EXE 约 200 MB，首次启动解压运行时需数秒属正常现象。985 MB 字幕模型不打进 EXE；跨机离线分发时，可将完整的 `subtitle-models` 目录（以及可选的 CUDA 12 / cuDNN 9 `cuda` 目录）放在 `Vesper.exe` 同级目录。
 
 本机配置文件位于 `%LOCALAPPDATA%\FilmLibrary\settings.json`（保留原目录，升级不丢失片源、记录与已下载模型）。

@@ -1,3 +1,3 @@
 @echo off
 cd /d "%~dp0"
-start "" "%~dp0dist\Muvio.exe"
+start "" "%~dp0dist\Vesper.exe"

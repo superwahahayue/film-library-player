@@ -58,6 +58,7 @@ Popup {
             Layout.fillWidth: true
             visible: popup.message.length > 0
             text: popup.message
+            textFormat: Text.PlainText
             color: Theme.muted
             font.family: Theme.family
             font.pixelSize: 13

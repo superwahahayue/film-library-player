@@ -1,4 +1,4 @@
-"""Decode video with FFmpeg (D3D11VA hardware acceleration + HDR tone-mapping) and play PCM audio."""
+"""Shared media helpers and playback worker with libmpv and legacy PyAV engines."""
 
 from collections import deque
 import ctypes as c
@@ -8,6 +8,7 @@ from pathlib import Path
 from queue import Empty, Full, Queue, SimpleQueue
 from threading import Event, Thread
 import time
+import os
 from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import getproxies, proxy_bypass
 
@@ -93,7 +94,7 @@ def _preferred_hwaccel():
     return None
 
 
-def open_media(address, local, referer='', hwaccel=False):
+def open_media(address, local, referer='', hwaccel=False, timeout=None):
     relay = None
     protocols = 'file,crypto,data' if local else 'http,https,httpproxy,tcp,tls,crypto'
     address = str(Path(address).resolve()) if local else _safe_media_url(address)
@@ -113,7 +114,7 @@ def open_media(address, local, referer='', hwaccel=False):
             if proxy and not proxy_bypass(media_url.netloc):
                 options['http_proxy'] = proxy
     hw = _preferred_hwaccel() if hwaccel else None
-    timeout = (OPEN_TIMEOUT, NETWORK_READ_TIMEOUT)
+    timeout = timeout or (OPEN_TIMEOUT, NETWORK_READ_TIMEOUT)
     try:
         if hw is not None:
             try:
@@ -292,6 +293,12 @@ class Playback:
         self.stopped = Event()
         self.address_expired = False
         self.requested_pause = False
+        self.engine = 'PyAV' if os.environ.get('VESPER_ENGINE') == 'pyav' else 'libmpv'
+        self.mpv_version = ''
+        self.frame_notify = None
+        self.cache_speed = -1
+        self.bytes_read = 0
+        self.retries = 0
         self.frames_since_open = 0
         self.audio_index = 0
         self.duration = 0.0
@@ -303,12 +310,26 @@ class Playback:
         self.thread.start()
 
     def stop(self):
+        self.frame_notify = None
         self.stopped.set()
 
     def _boost_gain(self, vol):
         return max(1.0, min(2.0, float(vol) / 100.0))
 
     def run(self):
+        if self.engine == 'PyAV':
+            return self.run_legacy()
+        try:
+            from mpv_backend import MpvSession
+            MpvSession(self).run()
+        except OSError:
+            self.report_error('无法加载 libmpv，请检查播放器安装文件。')
+        except RuntimeError as error:
+            self.report_error(str(error))
+        except Exception as error:
+            self.report_error(f'libmpv 播放失败（{type(error).__name__}）。')
+
+    def run_legacy(self):
         audio = None
         resume = False
         audio_pref = 0
@@ -370,6 +391,7 @@ class Playback:
                     self.start_at = interruption.position
                     resume = True
                     self.events.put(('buffering', True))
+                    self.retries += 1
                     self.events.put(('reconnecting', interruption.position))
                     self.stopped.wait(min(4.0, 0.8 * (reconnects + 1)))
                     if self.stopped.is_set():
@@ -457,6 +479,7 @@ class Playback:
                 return False
             try:
                 pkt = next(packets)
+                self.bytes_read += pkt.size
             except (StopIteration, av.FFmpegError, OSError, TimeoutError):
                 # PyAV ends `demux()` quietly on read timeouts/EOF; network errors may also surface as exceptions.
                 end_of_input = True
@@ -543,7 +566,7 @@ class Playback:
                 try:
                     media.seek(int((seek + origin) * av.time_base), backward=True)
                 except (ValueError, av.FFmpegError):
-                    self.events.put(('warning', '这条线路暂不支持拖动进度。'))
+                    self.events.put(('seek_failed', (seek, position)))
                 else:
                     packets = media.demux(*streams)
                     packet_queue.clear()

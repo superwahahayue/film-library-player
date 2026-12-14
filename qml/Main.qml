@@ -30,6 +30,10 @@ ApplicationWindow {
 
     readonly property bool theater: visibility === Window.FullScreen
     property bool miniMode: false
+    readonly property bool playerKeys: !searchField.activeFocus && !sourceSheet.opened && !linkDialog.opened
+        && !subtitleDialog.opened && !downloadDialog.opened && !dlnaDialog.opened && !confirmDialog.opened
+        && !playbackPanel.opened && !episodeDrawerOpen && !library.media.switching
+    property rect miniBounds: Qt.rect(0, 0, 0, 0)
     readonly property bool compactPlayer: theater || miniMode
     property rect normalBounds: Qt.rect(120, 80, 1200, 760)
     property bool wasMaximized: false
@@ -53,6 +57,7 @@ ApplicationWindow {
 
     function toggleMiniMode() {
         if (miniMode) {
+            miniBounds = Qt.rect(x, y, width, height)
             miniMode = false
             if (wasMaximized) {
                 showMaximized()
@@ -65,6 +70,7 @@ ApplicationWindow {
             }
             syncHudForMedia()
         } else {
+            if (library.media.state === "idle") return
             if (theater) showNormal()
             wasMaximized = visibility === Window.Maximized
             if (!wasMaximized) {
@@ -72,10 +78,10 @@ ApplicationWindow {
             }
             showNormal()
             miniMode = true
-            width = 440
-            height = 248
-            x = Math.max(20, Screen.desktopAvailableWidth - width - 28)
-            y = Math.max(20, Screen.desktopAvailableHeight - height - 36)
+            width = miniBounds.width || 440
+            height = miniBounds.height || 248
+            x = miniBounds.width ? miniBounds.x : Screen.virtualX + Math.max(20, Screen.desktopAvailableWidth - width - 28)
+            y = miniBounds.height ? miniBounds.y : Screen.virtualY + Math.max(20, Screen.desktopAvailableHeight - height - 36)
             wakeHud()
             showHud("pip", "置顶小窗播放")
         }
@@ -154,18 +160,13 @@ ApplicationWindow {
 
     function requestSelectFilm(key, title) {
         const activePlayback = ["playing", "paused", "loading"].includes(library.media.state)
-        if (activePlayback && key !== library.selection.key) {
-            const playingTitle = library.media.title || "当前视频"
-            confirmDialog.ask(
-                "切换影片",
-                "当前正在播放「" + playingTitle + "」，是否停止当前播放并切换到「" + (title || "所选影片") + "」？",
-                "确认切换",
-                function() {
-                    library.stopPlayback()
-                    library.selectFilm(key)
-                },
-                false
-            )
+        if (activePlayback) {
+            if (key === library.selection.key) { window.wakeHud(); return }
+            const details = library.inspectFilm(key)
+            const summary = [details.meta, (details.description || "").slice(0, 140),
+                             "片源  " + (details.providers || "").slice(0, 72)].filter(Boolean).join("\n")
+            confirmDialog.ask(details.title || title, summary + "\n\n确认后停止当前播放，进入选集。",
+                "切换影片", function() { library.stopPlayback(); library.selectFilm(key) }, false)
             return
         }
         if (["error", "ended"].includes(library.media.state)) {
@@ -224,7 +225,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "S"
         enabled: !searchField.activeFocus && ["playing", "paused"].includes(library.media.state) && library.media.duration > 120
-        onActivated: { library.seekBy(85); window.skipIntroDismissed = true; window.showHud("next", "已跳过片头 +85s") }
+        onActivated: { library.seek(Math.max(library.position, library.media.intro || 85)); window.skipIntroDismissed = true; window.showHud("next", "已跳过片头 +85s") }
     }
     Shortcut {
         sequence: "["
@@ -253,10 +254,9 @@ ApplicationWindow {
         onActivated: { library.seekBy(-10); window.showHud("replay", "-10s") }
     }
     Shortcut {
-        sequence: "Right"
-        enabled: !searchField.activeFocus && !searchResults.activeFocus && !sourceSheet.opened && !linkDialog.opened && !subtitleDialog.opened && !downloadDialog.opened
-                 && ["playing", "paused"].includes(library.media.state)
-        onActivated: { library.seekBy(10); window.showHud("arrow", "+10s") }
+        sequence: "Ctrl+I"
+        enabled: !window.miniMode && library.media.state !== "idle"
+        onActivated: playbackPanel.opened ? playbackPanel.close() : playbackPanel.open()
     }
     Shortcut {
         sequence: "Up"
@@ -310,6 +310,7 @@ ApplicationWindow {
     SubtitleDialog { id: subtitleDialog; parent: Overlay.overlay }
     DownloadDialog { id: downloadDialog; parent: Overlay.overlay }
     DlnaDialog { id: dlnaDialog; parent: Overlay.overlay }
+    PlaybackPanel { id: playbackPanel; parent: Overlay.overlay }
     ConfirmDialog { id: confirmDialog; parent: Overlay.overlay }
 
     ColumnLayout {
@@ -1294,9 +1295,8 @@ ApplicationWindow {
                         radius: 19
                         color: "#d9090a0e"
                         border.color: Theme.lineStrong
-                        visible: ["playing", "paused"].includes(library.media.state)
-                                 && (!!library.media.buffering || !!library.media.seeking)
-                                 && !stage.working
+                        visible: library.media.switching || (["playing", "paused"].includes(library.media.state)
+                                 && (!!library.media.buffering || !!library.media.seeking) && !stage.working)
                         z: 3
                         Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
                         RowLayout {
@@ -1305,12 +1305,42 @@ ApplicationWindow {
                             spacing: 8
                             SpinRing { Layout.preferredWidth: 16; Layout.preferredHeight: 16; stroke: 2.0; running: bufferingPill.visible }
                             Text {
-                                text: library.media.bufferingText || "正在缓冲…"
+                                text: library.media.switching ? "正在切换线路…" : library.media.bufferingText
+                                      + (window.miniMode ? "" : "  " + library.metrics.speed + " · " + library.metrics.buffer + "s"
+                                         + (library.metrics.retries ? " · 重连 " + library.metrics.retries + " 次" : ""))
+                                Layout.maximumWidth: Math.max(100, stage.width - 200)
+                                elide: Text.ElideRight
                                 color: Theme.text
                                 font.family: Theme.family
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
                             }
+                            MotionButton {
+                                touch: 26; appearance: "quiet"
+                                text: library.media.switching ? "取消" : "停止"
+                                onClicked: library.media.switching ? library.cancelSwitch() : library.stopPlayback()
+                            }
+                        }
+                    }
+
+                    Row {
+                        anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 14
+                        spacing: 6; z: 4
+                        visible: opacity > 0
+                        opacity: (!window.miniMode && library.media.state !== "idle" && !window.episodeDrawerOpen
+                                  && (window.hudAwake || library.media.state !== "playing" || library.media.buffering)) ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: Theme.quick } }
+                        MotionButton {
+                            objectName: "metricsButton"
+                            touch: 32; text: "播放信息"; hint: "解码、缓冲与跳过设置 (Ctrl+I)"
+                            onClicked: playbackPanel.open()
+                        }
+                        MotionButton {
+                            objectName: "bestSourceButton"
+                            touch: 32; text: "一键换源"; visible: !!library.media.canSwitch
+                            enabled: !library.media.switching && !library.media.recovering
+                            hint: "优先尝试同集起播最快的其他片源"
+                            onClicked: library.bestSource()
                         }
                     }
 
@@ -1363,7 +1393,7 @@ ApplicationWindow {
                         property bool descExpanded: false
                         property bool reverseEpisodes: false
                         property var batchSelected: ({})
-                        readonly property string selectionContextKey: library.selection.key + "|" + library.selection.sourceIndex + "|" + library.selection.lineIndex
+                        readonly property string selectionContextKey: library.selection.key + "|" + library.selection.providerId + "|" + library.selection.lineIndex
                         readonly property string selectedEpisodeName: (library.selection.episodeIndex >= 0 && library.selection.episodeIndex < library.selection.episodes.length)
                                                                       ? library.selection.episodes[library.selection.episodeIndex] : ""
                         readonly property int batchCount: Object.keys(batchSelected).length
@@ -1537,7 +1567,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true; Layout.minimumWidth: 110
                                     Accessible.name: "片源"; placeholder: "片源"
                                     model: library.selection.providers; currentIndex: library.selection.sourceIndex
-                                    onActivated: index => library.selectSource(index)
+                                    onActivated: index => library.selectSource(library.selection.providerIds[index])
                                 }
                                 Picker {
                                     Layout.fillWidth: true; Layout.minimumWidth: 110
@@ -1756,12 +1786,13 @@ ApplicationWindow {
                             spacing: 8
                             visible: library.media.state === "error"
                             MotionButton { text: "重试"; iconName: "replay"; appearance: "primary"; onClicked: library.retry() }
+                            MotionButton { text: "换源"; visible: !!library.media.canSwitch; onClicked: library.bestSource() }
                             MotionButton { text: "返回"; onClicked: library.stopPlayback() }
                         }
                         MotionButton {
                             Layout.alignment: Qt.AlignHCenter
-                            visible: library.media.recovering
-                            text: "取消"
+                            visible: stage.working && !library.media.switching
+                            text: "取消加载"
                             onClicked: library.stopPlayback()
                         }
                     }
@@ -1772,7 +1803,7 @@ ApplicationWindow {
                         readonly property bool shouldShow: ["playing", "paused"].includes(library.media.state)
                                                            && !window.miniMode && !window.skipIntroDismissed
                                                            && library.media.duration >= 600
-                                                           && library.position >= 3 && library.position <= 95
+                                                           && library.position >= 3 && library.position < (library.media.intro || 85)
                         anchors.left: parent.left
                         anchors.bottom: parent.bottom
                         anchors.leftMargin: window.theater ? 22 : 16
@@ -1859,6 +1890,8 @@ ApplicationWindow {
 
                     Rectangle {
                         id: controls
+                        readonly property bool narrow: width < 740
+                        readonly property bool tiny: width < 560
                         objectName: "playerControls"
                         anchors.left: parent.left
                         anchors.right: parent.right
@@ -1896,7 +1929,7 @@ ApplicationWindow {
                                 Layout.preferredHeight: window.miniMode ? 12 : 16
                                 from: 0; to: Math.max(1, library.media.duration)
                                 bufferedRatio: library.media.duration > 0 ? Math.min(1, library.bufferedPosition / library.media.duration) : 0
-                                enabled: library.media.duration > 0 && library.media.state !== "ended"
+                                enabled: library.media.duration > 0 && library.media.state !== "ended" && !library.media.switching
                                 Accessible.name: "播放进度"
                                 onMoved: {
                                     if (pressed) requestedPosition = value
@@ -1926,14 +1959,33 @@ ApplicationWindow {
                                     visible: progressHover.hovered && progress.enabled && library.media.duration > 0
                                     x: Math.max(0, Math.min(progress.width - width, progressHover.point.position.x - width / 2))
                                     y: -height - 8
-                                    width: hoverTimeLabel.implicitWidth + 14
-                                    height: 24
+                                    readonly property real targetTime: hoverRatio * library.media.duration
+                                    onTargetTimeChanged: if (visible) previewDelay.restart()
+                                    onVisibleChanged: {
+                                        if (visible) previewDelay.restart()
+                                        else { previewDelay.stop(); library.hideThumbnail() }
+                                    }
+                                    Timer {
+                                        id: previewDelay
+                                        interval: 220
+                                        onTriggered: if (progressHoverBubble.visible) library.previewAt(progressHoverBubble.targetTime)
+                                    }
+                                    width: thumb.visible ? 182 : hoverTimeLabel.implicitWidth + 14
+                                    height: thumb.visible ? 126 : 24
+                                    Image {
+                                        id: thumb
+                                        x: 3; y: 3; width: 176; height: 99
+                                        source: library.thumbnailUrl
+                                        visible: source.toString().length > 0 && status === Image.Ready
+                                        cache: false
+                                    }
                                     radius: 8
                                     color: "#e610131a"
                                     border.color: Theme.lineStrong
                                     Text {
                                         id: hoverTimeLabel
-                                        anchors.centerIn: parent
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        anchors.bottom: parent.bottom; anchors.bottomMargin: 5
                                         text: window.timeText(progressHoverBubble.hoverRatio * library.media.duration)
                                         color: Theme.text
                                         font.family: Theme.monoFamily
@@ -1945,7 +1997,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 spacing: 5
                                 MotionButton {
-                                    visible: !window.miniMode && !!library.media.hasPrevEpisode
+                                    visible: !window.miniMode && !controls.tiny && !!library.media.hasPrevEpisode
                                     touch: 30; iconName: "prev"; appearance: "quiet"; hint: "上一集"
                                     onClicked: library.playPrevEpisode()
                                 }
@@ -1963,19 +2015,20 @@ ApplicationWindow {
                                     onClicked: library.playNextEpisode()
                                 }
                                 MotionButton {
-                                    visible: !window.miniMode
+                                    visible: !window.miniMode && !controls.narrow
                                     touch: 30; iconName: "stop"; appearance: "quiet"; hint: "停止播放"; onClicked: library.stopPlayback()
                                 }
                                 Text {
                                     Layout.leftMargin: 2
-                                    Layout.minimumWidth: window.miniMode ? 72 : 94
-                                    text: window.timeText(progress.pressed ? progress.value : library.position) + " / " + (library.media.duration ? window.timeText(library.media.duration) : "--:--")
+                                    Layout.minimumWidth: window.miniMode ? 52 : 94
+                                    text: window.timeText(progress.pressed ? progress.value : library.position)
+                                          + (window.miniMode ? "" : " / " + (library.media.duration ? window.timeText(library.media.duration) : "--:--"))
                                     color: Theme.muted
                                     font.family: Theme.monoFamily
                                     font.pixelSize: 11
                                 }
                                 Rectangle {
-                                    visible: !window.miniMode && !!library.media.hwaccel
+                                    visible: !window.miniMode && !controls.narrow && !!library.media.hwaccel
                                     Layout.preferredHeight: 18
                                     Layout.preferredWidth: hwTag.implicitWidth + 10
                                     radius: 9
@@ -1996,13 +2049,13 @@ ApplicationWindow {
                                 }
                                 MotionButton {
                                     visible: !window.miniMode && (library.media.episodes || []).length > 1
-                                    touch: 30; text: "选集"; iconName: "list"; appearance: "quiet"
+                                    touch: 30; text: controls.narrow ? "" : "选集"; iconName: "list"; appearance: "quiet"
                                     activeDot: window.episodeDrawerOpen
                                     hint: "在播放器内切换剧集"
                                     onClicked: window.episodeDrawerOpen = !window.episodeDrawerOpen
                                 }
                                 MotionButton {
-                                    visible: !window.miniMode
+                                    visible: !window.miniMode && !controls.tiny
                                     touch: 30; appearance: "quiet"; iconName: library.volume ? "volume" : "mute"
                                     hint: library.volume > 100 ? ("音量增益 " + library.volume + "%（点击静音）") : (library.volume ? "静音" : "恢复音量")
                                     activeDot: library.volume > 100
@@ -2013,7 +2066,7 @@ ApplicationWindow {
                                 }
                                 MotionSlider {
                                     id: volumeSlider
-                                    visible: !window.miniMode
+                                    visible: !window.miniMode && !controls.narrow
                                     Layout.preferredWidth: 74; from: 0; to: 200; value: library.volume
                                     Accessible.name: "音量（最高 200% 增益）"
                                     onMoved: { library.setVolume(Math.round(value)); window.wakeHud() }
@@ -2023,8 +2076,8 @@ ApplicationWindow {
                                     objectName: "speedButton"
                                     visible: !window.miniMode
                                     touch: 30
-                                    text: Number(library.media.rate).toFixed(library.media.rate === 1 || library.media.rate === 2 ? 1 : 2).replace(/0$/, "") + "x"
-                                    hint: "播放倍速（点击切换 0.75x - 2.0x）"
+                                    text: String(library.media.rate) + "x"
+                                    hint: "点击切换倍速，长按 → 临时加速"
                                     appearance: "quiet"
                                     activeDot: Math.abs(library.media.rate - 1.0) >= 0.01
                                     onClicked: {
@@ -2032,25 +2085,25 @@ ApplicationWindow {
                                         const idx = rates.findIndex(function(r) { return Math.abs(r - library.media.rate) < 0.02 })
                                         const nextRate = rates[(idx + 1) % rates.length]
                                         library.setPlaybackRate(nextRate)
-                                        window.showHud("play", Number(nextRate).toFixed(nextRate === 1 || nextRate === 2 ? 1 : 2).replace(/0$/, "") + "x 倍速")
+                                        window.showHud("play", String(nextRate) + "x 倍速")
                                     }
                                 }
                                 MotionButton {
-                                    visible: !window.miniMode
+                                    visible: !window.miniMode && !controls.narrow
                                     touch: 30; iconName: "aspect"; appearance: "quiet"
                                     activeDot: window.aspectMode !== 0
                                     hint: "画面比例：" + window.aspectLabels[window.aspectMode] + " (A)"
                                     onClicked: window.cycleAspectMode()
                                 }
                                 MotionButton {
-                                    visible: !window.miniMode && !!library.media.canCast
+                                    visible: !window.miniMode && !controls.narrow && !!library.media.canCast
                                     touch: 30; iconName: "cast"; appearance: "quiet"
                                     hint: "DLNA 投屏到电视或复制流直链"
                                     onClicked: dlnaDialog.open()
                                 }
                                 MotionButton {
                                     objectName: "downloadPlayingButton"
-                                    visible: !window.miniMode && !!library.media.canDownload
+                                    visible: !window.miniMode && !controls.narrow && !!library.media.canDownload
                                     touch: 30; iconName: "download"
                                     hint: "下载当前播放视频到本地"
                                     appearance: "quiet"
@@ -2233,6 +2286,8 @@ ApplicationWindow {
                             NumberAnimation on opacity { from: 0; to: 1; duration: Theme.reveal }
                             ColumnLayout {
                                 id: rack
+                                readonly property bool narrow: width < 690
+                                enabled: !library.media.switching && !library.media.recovering
                                 anchors.fill: parent; anchors.margins: 12
                                 spacing: 9
                                 RowLayout {
@@ -2264,7 +2319,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true; Layout.minimumWidth: 75
                                         Accessible.name: "片源"; placeholder: "片源"
                                         model: library.selection.providers; currentIndex: library.selection.sourceIndex
-                                        onActivated: index => library.switchSource(index)
+                                        onActivated: index => library.switchSource(library.selection.providerIds[index])
                                     }
                                     Picker {
                                         objectName: "linePicker"
@@ -2283,28 +2338,31 @@ ApplicationWindow {
                                     MotionButton {
                                         objectName: "playSelectionButton"
                                         touch: 36
-                                        text: "播放正片"; iconName: "play"; appearance: "primary"
+                                        text: rack.narrow ? "" : "播放正片"; iconName: "play"
+                                        hint: "播放正片"; appearance: "primary"
                                         enabled: library.selection.episodeIndex >= 0
                                         onClicked: library.playSelection()
                                     }
                                     MotionButton {
                                         objectName: "downloadSelectionButton"
                                         touch: 36
-                                        text: "下载"; iconName: "download"; appearance: "quiet"
+                                        text: rack.narrow ? "" : "下载"; iconName: "download"; appearance: "quiet"
                                         hint: "下载当前选中剧集为本地 MP4"
                                         enabled: library.selection.episodeIndex >= 0
                                         onClicked: library.downloadSelection()
                                     }
                                     MotionButton {
                                         touch: 36
-                                        text: "投屏"; iconName: "cast"; appearance: "quiet"
+                                        text: rack.narrow ? "" : "投屏"; iconName: "cast"
+                                        hint: "投屏"; appearance: "quiet"
                                         visible: !!library.selection.canCast && !library.selection.pending
                                         onClicked: dlnaDialog.open()
                                     }
                                     MotionButton {
                                         objectName: "openSourcePageButton"
                                         touch: 36
-                                        text: "来源网页"; iconName: "link"; appearance: "quiet"
+                                        text: rack.narrow ? "" : "来源网页"; iconName: "link"
+                                        appearance: "quiet"
                                         hint: "在默认浏览器中打开原站点页面"
                                         visible: !!library.selection.pageUrl && !library.selection.pending
                                         onClicked: library.openSourcePage()
