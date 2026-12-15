@@ -232,4 +232,3 @@ class PlayerExperience(unittest.TestCase):
         self.assertGreater(c.player.bytes_read, 0)
         c.closeVideo()
         self.assertFalse(c.thumbnailUrl)
-

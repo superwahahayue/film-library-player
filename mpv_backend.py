@@ -337,4 +337,3 @@ class MpvSession:
             self.dll.mpv_terminate_destroy(self.client)
             if self.relay:
                 self.relay.close()
-

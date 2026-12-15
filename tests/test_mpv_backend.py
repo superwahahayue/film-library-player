@@ -149,4 +149,3 @@ class LibmpvTests(unittest.TestCase):
             if event == 'error':
                 self.assertTrue(message)
                 break
-
